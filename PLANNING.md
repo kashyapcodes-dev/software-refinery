@@ -45,6 +45,7 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D11 | Distribution: one idempotent `scripts/install.sh` (replaces `setup_factory.sh`): create missing profiles, symlink workers into profiles, set every profile's `skills.external_dirs` to repo `skills/`, symlink Claude Code skills/agents/context, disable Hermes `agent-importers`, disable skill-creation nudge on `sr-*` profiles. |
 | D12 | The checkout is live. The checkout stays on `main`; branch work happens in a separate git worktree. |
 | D13 | v0 testing = `install.sh --check` (symlinks resolve, profiles list skills, Claude Code sees `verifier`). Scorer/benchmark evals later. |
+| D15 | No Kanban. Tracker = GitHub issues, else a local spec file; protocol lives once in `skills/tracker`. |
 
 ---
 
@@ -66,6 +67,7 @@ software-refinery/
 │   ├── sr-release/worker.md
 │   └── verifier/worker.md
 ├── skills/
+│   ├── tracker/             # shared protocol
 │   ├── refinery/            # foreman
 │   ├── write-spec/
 │   ├── design-plan/

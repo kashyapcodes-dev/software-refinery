@@ -1,6 +1,6 @@
 ---
 name: write-spec
-description: sr-pm skill. Turns .refinery/idea.md into a short, testable spec with numbered Given/When/Then acceptance criteria, then blocks for Human's approval (Gate 1).
+description: sr-pm skill. Turns .refinery/idea.md into a short, testable spec with numbered Given/When/Then acceptance criteria, records it in the tracker, then blocks for Human's approval (Gate 1).
 version: 0.2.0
 metadata:
   hermes:
@@ -9,19 +9,19 @@ metadata:
 
 # Write spec
 
-1. Read `.refinery/idea.md`, any existing spec, and every comment on the task. If the repo
+1. Read `.refinery/idea.md`, any existing spec, and every note on the spec. If the repo
    has its own spec convention (for example `docs/specs/M*/SPEC.md` with a format README),
    write the spec there in that format. Otherwise use `.refinery/spec.md` from `templates/spec.md` (in this skill's folder).
-2. Is this a re-run? An `APPROVED` comment: mark the spec approved (status line or
-   frontmatter), then `kanban_complete`. A `CHANGES:` comment: apply exactly what he asked,
+2. Is this a re-run? An `APPROVED` note: mark the spec approved (status line or
+   frontmatter), then end `DONE`. A `CHANGES:` note: apply exactly what he asked,
    then go to step 5.
 3. Ask at most 5 questions, and only ones whose answer changes **what** gets built. If any is
    critical, write them under "Open questions" and
-   `kanban_block` "Awaiting Human: questions in <spec path>". Stop.
+   block "Awaiting Human: questions in <spec>". Stop.
 4. Write the spec. The problem goes in his words. ACs are observable from outside the code,
    numbered, and never use "should" or "fast". Include at least 2 out-of-scope items. Keep
    it to 2 pages, with no design and no stack.
-5. If the spec lives in the repo (docs/), it goes through review like any task: put it on a
-   branch and hand it to sr-reviewer with `kanban_request_review`. If it's in `.refinery/`,
-   leave it uncommitted. Comment a 5-line summary, then
-   `kanban_block` "Awaiting Human: approve spec (<path>)".
+5. Publish per `tracker`: github → create or update the `sr:spec` issue with the spec and
+   record `spec_issue` in `.refinery/spec.md`. A spec file in the repo (docs/) goes on a branch
+   to sr-reviewer (end `REVIEW`). `.refinery/` stays uncommitted. Note a 5-line summary, then
+   block "Awaiting Human: approve spec (<issue or path>)".

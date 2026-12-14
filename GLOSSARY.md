@@ -20,6 +20,8 @@ _Avoid:_ front desk, orchestrator.
 **Scorer** — a rubric plus tooling that grades a worker's output against a spec.
 _Avoid:_ verifier (that's a worker that runs a scorer).
 
+**Tracker** — where a project's spec, tasks and approvals live: GitHub issues, else a local spec file.
+
 **Gate** — a point where work pauses for human approval before moving on.
 
 **Context** — always-on rules loaded into every session of a runtime, regardless of task.

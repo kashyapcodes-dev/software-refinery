@@ -22,6 +22,8 @@ The checkout is live: keep it on `main`; do branch work in a git worktree.
 | foreman (default profile) | Hermes | refinery |
 | verifier | Claude Code | scorer `refinery-verifier` |
 
+Work is tracked in GitHub issues, or in `.refinery/spec.md` when unavailable (`tracker` skill).
+
 Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.
 Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, shared by all skills.
 

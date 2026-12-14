@@ -1,6 +1,6 @@
 ---
 name: close-milestone
-description: sr-release skill. Closes a milestone after QA passes - writes the devlog from task comments (mistakes included), updates the spec status, blocks for Human's approval (Gate 3), then lands the close commit on main and tags locally. Never pushes or deploys.
+description: sr-release skill. Closes a milestone after QA passes - writes the devlog from task notes (mistakes included), updates the spec status, blocks for Human's approval (Gate 3), then lands the close commit on main and tags locally. Never pushes or deploys.
 version: 0.2.0
 metadata:
   hermes:
@@ -14,7 +14,7 @@ metadata:
 2. Is this a re-run? `APPROVED` → go to step 5. `CHANGES:` → apply on the branch, go to step 4.
 3. Branch `sr/close-<milestone>` from main. Then:
    - **Devlog.** If the repo has `docs/devlog/`, write the next numbered entry from its
-     template, built from every task's devlog comments: prompts, decisions, and **what agents
+     template, built from every task's devlog notes: prompts, decisions, and **what agents
      got wrong and how it was caught** (keep it all; mistakes are content). Cover the spec's
      "Devlog prompt".
    - **Spec.** Set Status to Done and list any spec corrections made along the way.
@@ -22,9 +22,9 @@ metadata:
      `.refinery/<milestone>-release.md` (uncommitted): what landed (commit list), ACs, and
      what wasn't verifiable locally.
    - Run all checks.
-4. Comment a summary, then
-   `kanban_block` "Awaiting Human: approve closing <milestone> (branch sr/close-<milestone>)". Stop.
+4. Note a summary, then block "Awaiting Human: approve closing <milestone> (branch
+   sr/close-<milestone>)". Stop.
 5. After APPROVED: rebase, squash-merge to main with `docs(<milestone>): close <milestone>`,
    run the checks on main, `git tag -a <milestone> -m "<milestone> complete"`. **No push.**
-   Complete with the exact commands Human runs to publish:
+   Close the spec issue (github), end `DONE` with the exact commands Human runs to publish:
    `git push origin main && git push origin <milestone>`.

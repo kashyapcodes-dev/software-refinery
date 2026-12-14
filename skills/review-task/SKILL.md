@@ -9,8 +9,8 @@ metadata:
 
 # Code review and landing
 
-1. Read the task body (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
-   last comment (branch, worktree, sha). Judge the diff, not their reasoning.
+1. Read the task block (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
+   last note (branch, worktree, sha). Judge the diff, not their reasoning.
 2. `git -C REPO diff main...<branch>`. In the coder's worktree, run every `done_when` command
    and every check that exists on main yourself. A red check means changes requested.
 3. **Check, in this order:**
@@ -21,7 +21,7 @@ metadata:
       dependency direction, no secrets.
    4. Scope: no work belonging to other tasks, and no unrelated reformatting.
    5. Clarity: names, dead code, comments that lie, config that the docs don't support.
-4. **Findings** go in a `kanban_comment` as `S<n> · blocker|major|minor · file:line · issue · why`.
+4. **Findings** go in a note as `S<n> · blocker|major|minor · file:line · issue · why`.
    Ten at most. Point a direction; don't rewrite.
 5. **Decision.** Any blocker or major → request changes. Otherwise **land it**, holding the
    landing lock so two reviewers never land at once: `mkdir REPO/.git/sr-land.lock` (if it
@@ -32,10 +32,10 @@ metadata:
    cd <worktree> && git rebase main            # conflict → request changes "rebase on main"
    <re-run all checks on the rebased branch>  # red → request changes
    cd REPO && git checkout main && git merge --squash <branch>
-   git commit -m "<task commit message>" -m "Task: <task id> (<kanban id>)" -m "Covers: <AC ids>"
+   git commit -m "<task commit message>" -m "Task: <task id>" -m "Covers: <AC ids>"
    ```
    Then run the full checks on main. If anything is red, `git revert --no-edit HEAD`,
-   comment why, and request changes. **Never push.** Remove the task worktree
+   note why, and request changes. **Never push.** Remove the task worktree
    (`git worktree remove`) and delete the merged branch.
-6. Complete the task with "landed <short sha> on main". Minor findings go in the comment as
-   follow-ups.
+6. Note "landed <short sha> on main" (minor findings as follow-ups), mark the task done
+   (github: close the issue), end `DONE`. Requesting changes: state changes, end `CHANGES`.

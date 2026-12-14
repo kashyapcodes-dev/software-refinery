@@ -1,6 +1,8 @@
 ---
 slug:
 status: draft   # draft | approved
+tracker:        # github | local (see tracker skill)
+spec_issue:     # github only
 ---
 # <Title>
 
