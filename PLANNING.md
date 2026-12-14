@@ -35,14 +35,14 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D1 | Repo can be cloned anywhere (keep it out of cloud-synced folders; `~/refinery/` is for projects); `install.sh` links it at `~/.software-refinery`. Private GitHub remote, gitleaks pre-commit. |
 | D2 | Absorb the earlier `software-factory` folder (skills, souls, templates, setup script) as v0. Expect heavy pruning later. |
 | D3 | OFS vocabulary + layout (`workers/`, `skills/`, `scorers/`, `stages/` when needed). No `factory.yaml` yet. |
-| D4 | A **worker** is stored per runtime format under `workers/<name>/` (`hermes-soul.md`, `claude.md`). No generator until duplication hurts. |
-| D5 | `sr-*` workers → Hermes only. `verifier` (and chosen others) → Claude Code. Skills → both. |
-| D6 | Verifier rubric + `refinery_verify.py` move to `scorers/refinery-verifier/`; `workers/verifier/claude.md` calls them there. |
+| D4 | A **worker** is one runtime-agnostic file, `workers/<name>/worker.md` (frontmatter for Claude Code; Hermes reads it as `SOUL.md`). |
+| D5 | `sr-*` workers → Hermes and Claude Code. `verifier` → Claude Code only. Skills → both. |
+| D6 | Verifier rubric + `refinery_verify.py` move to `scorers/refinery-verifier/`; `workers/verifier/worker.md` calls them there. |
 | D7 | Vault souls (`software-factory/souls`) are the source: they match the trunk-based README; running profile copies were an older design (`integration` branch). |
 | D8 | Templates move into their owning skill (`skills/write-spec/templates/spec.md`, …). |
 | D9 | Rename colliding skills: `code-review` → `review-task`, `ship` → `close-milestone`. No prefixes otherwise. |
 | D10 | Context: `context/CLAUDE.md` → `~/.claude/CLAUDE.md`. Hermes `~/.hermes/SOUL.md` is left to each user. |
-| D11 | Distribution: one idempotent `scripts/install.sh` (replaces `setup_factory.sh`): create missing profiles, symlink souls, set every profile's `skills.external_dirs` to repo `skills/`, symlink Claude Code skills/agents/context, disable Hermes `agent-importers`, disable skill-creation nudge on `sr-*` profiles. |
+| D11 | Distribution: one idempotent `scripts/install.sh` (replaces `setup_factory.sh`): create missing profiles, symlink workers into profiles, set every profile's `skills.external_dirs` to repo `skills/`, symlink Claude Code skills/agents/context, disable Hermes `agent-importers`, disable skill-creation nudge on `sr-*` profiles. |
 | D12 | The checkout is live. The checkout stays on `main`; branch work happens in a separate git worktree. |
 | D13 | v0 testing = `install.sh --check` (symlinks resolve, profiles list skills, Claude Code sees `verifier`). Scorer/benchmark evals later. |
 
@@ -58,13 +58,13 @@ software-refinery/
 ├── context/
 │   └── CLAUDE.md
 ├── workers/
-│   ├── sr-pm/hermes-soul.md
-│   ├── sr-architect/hermes-soul.md
-│   ├── sr-coder/hermes-soul.md
-│   ├── sr-reviewer/hermes-soul.md
-│   ├── sr-qa/hermes-soul.md
-│   ├── sr-release/hermes-soul.md
-│   └── verifier/claude.md
+│   ├── sr-pm/worker.md
+│   ├── sr-architect/worker.md
+│   ├── sr-coder/worker.md
+│   ├── sr-reviewer/worker.md
+│   ├── sr-qa/worker.md
+│   ├── sr-release/worker.md
+│   └── verifier/worker.md
 ├── skills/
 │   ├── refinery/            # foreman
 │   ├── write-spec/

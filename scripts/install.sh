@@ -6,23 +6,17 @@ set -u
 R="$(cd "$(dirname "$0")/.." && pwd -P)"
 CLAUDE="$HOME/.claude"
 HERMES="$HOME/.hermes"
-STABLE="$HOME/.software-refinery"  # fixed path that souls/agents reference
+STABLE="$HOME/.software-refinery"  # fixed path that workers reference
 WORKERS=(sr-pm sr-architect sr-coder sr-reviewer sr-qa sr-release)
-CLAUDE_WORKERS=(verifier)
+CLAUDE_WORKERS=("${WORKERS[@]}" verifier)
 CHECK=0; [ "${1:-}" = "--check" ] && CHECK=1
 fail=0
 ok(){ echo "✅ $*"; }
 bad(){ echo "❌ $*"; fail=1; }
 step(){ echo; echo "── $*"; }
 
-desc(){ case "$1" in
-  sr-pm) echo "Product manager: idea → testable spec with Given/When/Then ACs.";;
-  sr-architect) echo "Architect: boring design + small-task plan; builds the Kanban task graph.";;
-  sr-coder) echo "Engineer: one planned task, test-first, own worktree/branch.";;
-  sr-reviewer) echo "Reviewer: cold review; lands one squash commit on main per task.";;
-  sr-qa) echo "QA: verifies every AC with evidence; failures become bug tasks.";;
-  sr-release) echo "Release: closes a milestone after approval; never pushes.";;
-esac; }
+# Hermes profile description = first sentence(s) of the worker's frontmatter.
+desc(){ sed -n 's/^description: "\(.*\) Refinery worker;.*"$/\1/p' "$R/workers/$1/worker.md"; }
 
 # link SRC DST: make DST a symlink to SRC, backing up a real file once.
 link(){
@@ -52,7 +46,7 @@ command -v gitleaks >/dev/null && ok "gitleaks" || bad "gitleaks missing: brew i
 
 step "Claude Code"
 for s in "$R"/skills/*/; do s="${s%/}"; link "$s" "$CLAUDE/skills/$(basename "$s")"; done
-for w in "${CLAUDE_WORKERS[@]}"; do link "$R/workers/$w/claude.md" "$CLAUDE/agents/$w.md"; done
+for w in "${CLAUDE_WORKERS[@]}"; do link "$R/workers/$w/worker.md" "$CLAUDE/agents/$w.md"; done
 link "$R/context/CLAUDE.md" "$CLAUDE/CLAUDE.md"
 
 step "Hermes"
@@ -63,7 +57,7 @@ for p in "${WORKERS[@]}"; do
     if [ $CHECK = 1 ]; then bad "profile $p missing"; continue; fi
     hermes profile create "$p" --description "$(desc "$p")" >/dev/null && ok "created $p" || { bad "create $p"; continue; }
   fi
-  link "$R/workers/$p/hermes-soul.md" "$d/SOUL.md"
+  link "$R/workers/$p/worker.md" "$d/SOUL.md"
 done
 
 if [ $CHECK = 0 ]; then

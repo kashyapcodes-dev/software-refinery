@@ -13,12 +13,12 @@ The checkout is live: keep it on `main`; do branch work in a git worktree.
 
 | Worker | Runtime | Skill |
 |---|---|---|
-| sr-pm | Hermes | write-spec |
-| sr-architect | Hermes | design-plan |
-| sr-coder | Hermes | implement-task |
-| sr-reviewer | Hermes | review-task |
-| sr-qa | Hermes | qa-verify |
-| sr-release | Hermes | close-milestone |
+| sr-pm | Hermes, Claude Code | write-spec |
+| sr-architect | Hermes, Claude Code | design-plan |
+| sr-coder | Hermes, Claude Code | implement-task |
+| sr-reviewer | Hermes, Claude Code | review-task |
+| sr-qa | Hermes, Claude Code | qa-verify |
+| sr-release | Hermes, Claude Code | close-milestone |
 | foreman (default profile) | Hermes | refinery |
 | verifier | Claude Code | scorer `refinery-verifier` |
 

@@ -9,7 +9,7 @@ Terms borrowed from the [Open Factory Spec](https://github.com/warpdotdev/open-f
 **Runtime** — a program that loads refinery parts and runs them: Claude Code or Hermes.
 _Avoid:_ harness, platform, client.
 
-**Worker** — one role: its purpose, what it may touch, and which skills it runs. Rendered in each runtime's own format.
+**Worker** — one role: its purpose, what it may touch, and which skills it runs. Defined once, in a runtime-agnostic file.
 _Avoid:_ agent, profile, subagent, persona (those are runtime-specific renderings of a worker).
 
 **Foreman** — the single worker that routes work to other workers and owns the gates.
