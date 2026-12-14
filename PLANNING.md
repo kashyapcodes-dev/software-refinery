@@ -1,0 +1,96 @@
+# software-refinery — Planning
+
+Versioned definition of my software refinery: workers, skills, scorers, context. Inspired by [mattpocock/skills](https://github.com/mattpocock/skills); vocabulary and layout borrowed from the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec). Terms: see [GLOSSARY.md](GLOSSARY.md).
+
+**Status:** v0 migrated and installed.
+
+---
+
+## Goals
+
+1. **Single source of truth** for every worker, skill, scorer and context file the refinery uses. No hand-edited copies elsewhere.
+2. **Available in both runtimes:** Claude Code and Hermes.
+3. **Cheap to add:** new skill = one folder + `SKILL.md`.
+4. **Portable format:** Agent Skills (`SKILL.md` + frontmatter).
+5. **Earned, not speculative:** add only after wanting it twice; delete what doesn't help.
+6. **Trunk-based:** short branches, small merges, conventional commits.
+
+## Non-goals
+
+- Not general personal skills. Code / software engineering only (trading, writing, etc. stay elsewhere).
+- Not Claude.ai. Its uploaded skills stay there; nothing here is uploaded.
+- Not third-party skills. mattpocock/vercel skills keep coming via `npx skills` / plugins into `~/.agents/skills`. To change one, fork it in under my own name and uninstall the original.
+- Not project-specific config. Per-repo `CLAUDE.md`/`AGENTS.md`/skills stay in their repos.
+- Not full OFS conformance. No `factory.yaml` or schema validation until something would read it.
+- Not a runtime or orchestration engine.
+- No secrets, tokens, env files or personal data.
+- Not public (for now).
+
+---
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| D1 | Repo can be cloned anywhere (keep it out of cloud-synced folders; `~/refinery/` is for projects); `install.sh` links it at `~/.software-refinery`. Private GitHub remote, gitleaks pre-commit. |
+| D2 | Absorb the earlier `software-factory` folder (skills, souls, templates, setup script) as v0. Expect heavy pruning later. |
+| D3 | OFS vocabulary + layout (`workers/`, `skills/`, `scorers/`, `stages/` when needed). No `factory.yaml` yet. |
+| D4 | A **worker** is stored per runtime format under `workers/<name>/` (`hermes-soul.md`, `claude.md`). No generator until duplication hurts. |
+| D5 | `sr-*` workers → Hermes only. `verifier` (and chosen others) → Claude Code. Skills → both. |
+| D6 | Verifier rubric + `refinery_verify.py` move to `scorers/refinery-verifier/`; `workers/verifier/claude.md` calls them there. |
+| D7 | Vault souls (`software-factory/souls`) are the source: they match the trunk-based README; running profile copies were an older design (`integration` branch). |
+| D8 | Templates move into their owning skill (`skills/write-spec/templates/spec.md`, …). |
+| D9 | Rename colliding skills: `code-review` → `review-task`, `ship` → `close-milestone`. No prefixes otherwise. |
+| D10 | Context: `context/CLAUDE.md` → `~/.claude/CLAUDE.md`. Hermes `~/.hermes/SOUL.md` is left to each user. |
+| D11 | Distribution: one idempotent `scripts/install.sh` (replaces `setup_factory.sh`): create missing profiles, symlink souls, set every profile's `skills.external_dirs` to repo `skills/`, symlink Claude Code skills/agents/context, disable Hermes `agent-importers`, disable skill-creation nudge on `sr-*` profiles. |
+| D12 | The checkout is live. The checkout stays on `main`; branch work happens in a separate git worktree. |
+| D13 | v0 testing = `install.sh --check` (symlinks resolve, profiles list skills, Claude Code sees `verifier`). Scorer/benchmark evals later. |
+
+---
+
+## v0 layout
+
+```
+software-refinery/
+├── README.md
+├── PLANNING.md
+├── GLOSSARY.md
+├── context/
+│   └── CLAUDE.md
+├── workers/
+│   ├── sr-pm/hermes-soul.md
+│   ├── sr-architect/hermes-soul.md
+│   ├── sr-coder/hermes-soul.md
+│   ├── sr-reviewer/hermes-soul.md
+│   ├── sr-qa/hermes-soul.md
+│   ├── sr-release/hermes-soul.md
+│   └── verifier/claude.md
+├── skills/
+│   ├── refinery/            # foreman
+│   ├── write-spec/
+│   ├── design-plan/
+│   ├── implement-task/
+│   ├── review-task/
+│   ├── qa-verify/
+│   └── close-milestone/
+├── scorers/
+│   └── refinery-verifier/   # rubric.json, refinery_verify.py
+└── scripts/
+    └── install.sh
+```
+
+## Migration steps
+
+1. Create the repo, `git init`, move PLANNING/GLOSSARY in.
+2. Copy refinery skills (renaming D9), templates (D8), live souls (D7), verifier + scorer (D6), context files (D10).
+3. Fix internal references (skill names in souls, verifier script path).
+4. Write `install.sh` + `--check`; run; verify in Hermes and Claude Code.
+5. Private GitHub remote, gitleaks hook, first commit.
+6. Delete old locations (D14).
+
+## Open later
+
+- When to add `factory.yaml` + blueprint (stages, gates) per OFS.
+- Scorer-driven evals / benchmarks.
+- How a learning gets promoted into a skill.
+- Deprecating a skill safely.

@@ -1,0 +1,227 @@
+# M0 task list for the Hermes software refinery (trunk-based).
+# Load: tell the front desk "refinery: load tasks ~/…/kash-spending-tracker/.refinery/m0-tasks.yaml"
+# Local working state only (.git/info/exclude); never committed.
+project: kash
+repo: ~/refinery/kash-spending-tracker
+spec: docs/specs/M0/SPEC.md
+milestone: m0
+status: approved          # Human wrote the spec, so Gates 1 and 2 are already cleared
+read_first: [CLAUDE.md, docs/specs/M0/SPEC.md, docs/adr/0001-foundational-decisions.md, docs/specs/README.md]
+
+rules:   # copied into every task body
+  - 'Trunk-based. Branch sr/<task-id>-<short> from the latest main. Each task lands as ONE squash commit on main, using the `commit` message below. Nothing is pushed.'
+  - 'Use library versions that are latest stable today. Check current docs (Next.js, pnpm, Turborepo, ESLint flat config, Vitest, Playwright, shadcn/ui) before you write config. Don''t trust memory.'
+  - 'TypeScript only. strict + noUncheckedIndexedAccess. No .js/.jsx/.mjs source; root config files may be .ts, .mjs or .json only where the tool requires it, and the reason goes in a comment.'
+  - 'Don''t build anything listed under the spec''s Non-scope (no db, auth, Docker, deploy).'
+  - 'Lockfile conflict on rebase → take main''s pnpm-lock.yaml, rerun `pnpm install`, commit the result.'
+  - 'Every check that already exists on main (lint/typecheck/test/check:repo/build/e2e) must still pass on your branch.'
+  - 'Put devlog material in your final comment: prompts you were given, decisions you made, and anything you got wrong and how you caught it.'
+
+tasks:
+  - id: T01
+    title: 'Workspace root (pnpm + Turborepo)'
+    commit: "chore(m0): add pnpm workspace and turborepo root"
+    depends_on: []
+    covers: [scope-2, M0-CI-1]
+    do:
+      - 'Root package.json (private, "packageManager" pinned to the exact current pnpm, "engines.node" set to the current Node Active LTS), .nvmrc with the same major.'
+      - 'pnpm-workspace.yaml covering apps/* and packages/*.'
+      - 'turbo.json with tasks dev (persistent, no cache), build, lint, typecheck, test, test:e2e, format, format:check. Outputs: .next/**, !.next/cache/**, dist/**.'
+      - 'Root scripts dev/build/lint/typecheck/test/test:e2e/format/format:check run via `turbo run`. Empty pipelines are fine for now.'
+      - 'Commit pnpm-lock.yaml.'
+    done_when:
+      - "rm -rf node_modules && pnpm install --frozen-lockfile succeeds"
+      - "pnpm turbo --version prints a version"
+
+  - id: T02
+    title: 'Shared TS + Vitest config package'
+    commit: "chore(m0): add packages/config with shared tsconfig and vitest base"
+    depends_on: [T01]
+    covers: [scope-3 (packages/config), scope-4]
+    do:
+      - 'packages/config with tsconfig.base.json (strict, noUncheckedIndexedAccess, moduleResolution Bundler, isolatedModules, noEmit) and a vitest base config exported for packages to extend.'
+      - 'The package has its own src/index.ts and one passing Vitest test (a smoke test of the exported config).'
+      - 'Root `pnpm typecheck` and `pnpm test` run it through turbo.'
+    done_when: ["pnpm typecheck", "pnpm test"]
+
+  - id: T03
+    title: 'packages/contract with health schema'
+    commit: "feat(m0): add contract package with health response schema"
+    depends_on: [T02]
+    covers: [scope-3 (packages/contract), M0-U-1]
+    do:
+      - 'Add zod. Export `healthResponseSchema` (z.object({ status: z.literal("ok") })) and its inferred type.'
+      - 'The package imports nothing internal.'
+      - 'Vitest M0-U-1. Parses { status: "ok" }; rejects { status: 1 }. Name the test with the ID.'
+    done_when: ["pnpm --filter @kash/contract test", "pnpm typecheck"]
+
+  - id: T04
+    title: 'Stub packages and apps/mcp'
+    commit: "chore(m0): add stub packages core, db, api-client, ui, integrations and apps/mcp"
+    depends_on: [T02]
+    covers: [scope-3 (stubs), M0-CI-4 partial]
+    do:
+      - "Each of packages/core, packages/db, packages/api-client, packages/ui, packages/integrations, apps/mcp: package.json (name @kash/<dir>), tsconfig.json extending the base, src/index.ts exporting a placeholder, and one passing Vitest test."
+      - 'No runtime dependencies. No domain code.'
+    done_when: ["pnpm test runs one test in each new package", "pnpm typecheck"]
+
+  - id: T05
+    title: 'apps/web Next.js scaffold with home page'
+    commit: "feat(m0): scaffold next.js app router web app with home page"
+    depends_on: [T02]
+    covers: [scope-3 (apps/web), UI section]
+    do:
+      - 'Next.js App Router, TypeScript and Tailwind in apps/web. The tsconfig extends the shared base, adding only what Next needs.'
+      - 'The home page renders "Kash" and a link to https://github.com/example-user/kash-spending-tracker.'
+      - 'Remove create-next-app boilerplate (sample SVGs, sample CSS, any .js/.mjs config that can be .ts).'
+      - 'One Vitest test (the page renders "Kash", via @testing-library/react + jsdom, or a pure unit test of a title constant if that''s simpler; say which).'
+    done_when: ["pnpm --filter @kash/web build", "pnpm --filter @kash/web test", "pnpm typecheck"]
+
+  - id: T06
+    title: 'Initialise shadcn/ui in apps/web'
+    commit: "chore(m0): initialise shadcn/ui and render a button on the home page"
+    depends_on: [T05]
+    covers: [scope-3 (shadcn initialised), UI section]
+    do:
+      - 'Run the current shadcn init for the web app (components.json). Add the Button component and use it on the home page (for example as the repo link).'
+      - 'Say in the comment where components live (apps/web for now; moving them to packages/ui is later work, not M0).'
+    done_when: ["pnpm --filter @kash/web build", "pnpm --filter @kash/web test"]
+
+  - id: T07
+    title: 'Health route handler using the contract'
+    commit: "feat(m0): add GET /api/v1/health route using contract schema"
+    depends_on: [T03, T05]
+    covers: [API endpoints, M0-U-2, scope-3 (cross-package import)]
+    do:
+      - 'apps/web/app/api/v1/health/route.ts returns 200 and { status: "ok" }, built and typed through @kash/contract (workspace dependency). No other fields.'
+      - 'Vitest M0-U-2. Calls the GET handler directly, asserts 200, and parses the body with healthResponseSchema.'
+    done_when: ["pnpm --filter @kash/web test", "pnpm build"]
+
+  - id: T08
+    title: 'ESLint flat config + Prettier across the workspace'
+    commit: "chore(m0): add shared eslint flat config and prettier"
+    depends_on: [T04, T06, T07]
+    covers: [scope-5 (base), scope-7 (lint, format, format:check)]
+    do:
+      - 'Shared ESLint flat config in packages/config (typescript-eslint, plus Next''s rules for apps/web). Every package gets a lint script; root lint goes through turbo.'
+      - 'Prettier config at the root with a .prettierignore. Root format and format:check scripts.'
+      - 'Run `pnpm format` once and fix all lint errors. No eslint-disable without a reason comment.'
+    done_when: ["pnpm lint", "pnpm format:check", "pnpm typecheck", "pnpm test"]
+
+  - id: T09
+    title: 'Import-boundary rule with fixture test'
+    commit: "feat(m0): enforce package dependency direction with eslint boundary rule"
+    depends_on: [T08]
+    covers: [scope-5 (import boundary), M0-CI-2]
+    do:
+      - 'Enforce the boundaries. packages/core must not import apps/* or next (including next/*). packages/contract must not import any @kash/* package. Use no-restricted-imports per file glob, or a boundaries plugin; record the choice for the ADR in T15.'
+      - 'Fixture test (Vitest + ESLint''s Linter/ESLint API, linting in memory) proving that a file in packages/core importing "next" is reported, that importing "@kash/web" is reported, and that contract importing "@kash/core" is reported. Also prove a clean file passes. Don''t break the real build to prove it.'
+    done_when: ["pnpm lint", "pnpm test (fixture test named M0-CI-2)"]
+
+  - id: T10
+    title: 'Forbid JS source files via ESLint'
+    commit: "feat(m0): forbid .js and .jsx source files in lint"
+    depends_on: [T08]
+    covers: [scope-5 (no .js/.jsx rule)]
+    do:
+      - 'ESLint config that errors on any .js/.jsx file under apps/*/src, apps/*/app and packages/*/src (for example a files glob that matches them, paired with a rule that always reports). Root config files are exempt.'
+      - 'Fixture test like T09''s, showing that a .js file in packages/core/src is reported.'
+    done_when: ["pnpm lint", "pnpm test"]
+
+  - id: T11
+    title: 'Playwright e2e in apps/web'
+    commit: "test(m0): add playwright e2e for home page and health endpoint"
+    depends_on: [T07, T06]
+    covers: [scope-6 (Playwright), M0-E-1, M0-E-2, M0-CI-6]
+    do:
+      - 'playwright.config.ts in apps/web, with webServer running the production build (`next build && next start` on a fixed port) and reuseExistingServer off in CI.'
+      - 'e2e tests named M0-E-1 (home page shows "Kash") and M0-E-2 (GET /api/v1/health → 200 and exactly { status: "ok" }).'
+      - 'A test:e2e script in apps/web and at the root via turbo. Keep e2e out of `pnpm test`.'
+    done_when: ["pnpm exec playwright install chromium (once)", "pnpm test:e2e"]
+
+  - id: T12
+    title: 'check:repo script — source types and licence'
+    commit: "chore(m0): add check:repo script with source-type and licence checks"
+    depends_on: [T01]
+    covers: [M0-R-1, M0-R-4, scope-7]
+    do:
+      - 'A TypeScript script (tools/check-repo/ or packages/config/scripts/, run with tsx) exposed as root `pnpm check:repo`. It exits non-zero with a clear list of failures.'
+      - 'R-1. No .js/.jsx/.mjs under apps/*/src, apps/*/app or packages/*/src. Package-root config files are exempt.'
+      - 'R-4. LICENSE begins with "GNU AFFERO GENERAL PUBLIC LICENSE".'
+      - 'Vitest tests of each check against temp-dir fixtures (pass and fail).'
+    done_when: ["pnpm check:repo", "pnpm test"]
+
+  - id: T13
+    title: 'check:repo — doc links and spec headings'
+    commit: "chore(m0): check doc relative links and spec headings in check:repo"
+    depends_on: [T12]
+    covers: [M0-R-2, M0-R-3]
+    do:
+      - 'R-2. Every relative link in README.md, CLAUDE.md and docs/**/*.md resolves to an existing file (ignore http(s), mailto and pure #anchors; strip #fragment before resolving).'
+      - 'R-3. Every docs/specs/M*/SPEC.md has the required headings from docs/specs/README.md#spec-format. Parse the list from that README rather than hard-coding it, if that''s practical.'
+      - 'Fixture tests for both. If a real doc fails, fix the doc in this commit and say so in your comment.'
+    done_when: ["pnpm check:repo", "pnpm test"]
+
+  - id: T14
+    title: 'GitHub Actions CI workflow'
+    commit: "ci(m0): add ci workflow for lint, typecheck, test, build, e2e and repo checks"
+    depends_on: [T09, T10, T11, T13]
+    covers: [scope-8, M0-CI-1..6, M0-R-*]
+    do:
+      - '.github/workflows/ci.yml on pull_request and on push to main. Steps are pnpm setup (version from packageManager), Node from .nvmrc with pnpm cache, `pnpm install --frozen-lockfile`, lint, typecheck, test, check:repo, build, then Playwright browsers install and `pnpm test:e2e`.'
+      - 'Add a docker-build job that checks for docker/Dockerfile and, when it''s absent, prints "docker/Dockerfile not present yet (arrives in M2); skipping" and succeeds.'
+      - 'Validate locally with actionlint if it''s installed. CI can''t run until Human pushes, so mark this "not executed" in your comment.'
+    done_when: ["actionlint .github/workflows/ci.yml (if available)", "every command in the workflow passes locally in order"]
+
+  - id: T15
+    title: 'ADR for M0 tooling choices'
+    commit: "docs(m0): add ADR-0006 recording M0 tooling choices"
+    depends_on: [T14]
+    covers: [CLAUDE.md rule 3]
+    do:
+      - 'docs/adr/0006-m0-tooling.md from the template. It records the Node LTS and pnpm versions pinned, the boundary-rule approach (T09), how scripts run (tsx), Dependabot vs Renovate (T16), and anything else a contributor would otherwise have to rediscover. Get the facts from main and the task comments.'
+      - 'Accepted ADRs are never edited. This is a new file.'
+    done_when: ["pnpm check:repo (links resolve)"]
+
+  - id: T16
+    title: 'GitHub templates and dependency updates'
+    commit: "chore(m0): add pull request and issue templates and dependabot config"
+    depends_on: [T01]
+    covers: [scope-9 (templates, Dependabot/Renovate)]
+    do:
+      - '.github/pull_request_template.md, with a summary, the milestone, an "Acceptance tests satisfied" checklist (IDs), and confirmation that devlog/ADR/spec are updated where needed.'
+      - '.github/ISSUE_TEMPLATE/bug.yml and proposal.yml.'
+      - '.github/dependabot.yml (npm ecosystem at the root for the pnpm workspace, plus github-actions), weekly, with grouped minor/patch. If you pick Renovate instead, say why.'
+    done_when: ["files validate as YAML", "pnpm format:check (if T08 is on main)"]
+
+  - id: T17
+    title: 'CONTRIBUTING and SECURITY'
+    commit: "docs(m0): add contributing guide and security policy"
+    depends_on: [T01]
+    covers: [scope-9 (CONTRIBUTING.md, SECURITY.md)]
+    do:
+      - 'CONTRIBUTING.md covers how specs, ADRs and the devlog work (link to docs/specs/README.md, docs/adr, docs/devlog), that contributions are licensed AGPL-3.0, and the commit conventions from CLAUDE.md.'
+      - 'SECURITY.md says how to report privately (GitHub private vulnerability reporting). Don''t invent an email address. If one is needed, leave a clearly marked TODO for Human and say so in the comment.'
+    done_when: ["pnpm check:repo (links resolve, if T13 is on main)"]
+
+  - id: T18
+    title: 'Update CLAUDE.md commands'
+    commit: "docs(m0): update CLAUDE.md commands to match real scripts"
+    depends_on: [T14]
+    covers: [scope-10]
+    do:
+      - 'Replace the Commands section with the real root scripts (including check:repo and format). Mark db:generate/db:migrate as "added in M1" instead of listing them as if they exist.'
+      - 'Change nothing else in CLAUDE.md.'
+    done_when: ["pnpm check:repo"]
+
+qa:
+  title: "QA: M0 acceptance on main"
+  verify: [M0-CI-1, M0-CI-2, M0-CI-3, M0-CI-4, M0-CI-5, M0-CI-6, M0-U-1, M0-U-2, M0-E-1, M0-E-2, M0-R-1, M0-R-2, M0-R-3, M0-R-4]
+  also: 'Demo end state on a fresh clone (git clone of the local repo into a temp dir) — pnpm install && pnpm dev shows the page; all checks green. CI-on-GitHub is "not verifiable until pushed".'
+
+close:
+  title: "Close M0: devlog, spec status, tag"
+  do:
+    - 'docs/devlog/0002-m0-tooling.md from the template, built from every task''s devlog comments. Include the mistakes. The Devlog prompt in the spec says what to cover.'
+    - 'Change the M0 spec Status to Done, and record any spec corrections made along the way.'
+    - 'After Human''s APPROVED, squash-merge to main and add a local tag m0. No push. Human pushes.'

@@ -1,0 +1,26 @@
+# Glossary
+
+Terms borrowed from the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec) where they fit.
+
+**Software refinery** (short: **refinery**) — the system that turns an idea into shipped code using workers, skills and gates. This repo is its versioned definition (workers, skills, scorers, context), not the running system.
+
+**Project** — a codebase the refinery works on. Not part of the refinery.
+
+**Runtime** — a program that loads refinery parts and runs them: Claude Code or Hermes.
+_Avoid:_ harness, platform, client.
+
+**Worker** — one role: its purpose, what it may touch, and which skills it runs. Rendered in each runtime's own format.
+_Avoid:_ agent, profile, subagent, persona (those are runtime-specific renderings of a worker).
+
+**Foreman** — the single worker that routes work to other workers and owns the gates.
+_Avoid:_ front desk, orchestrator.
+
+**Skill** — a repeatable procedure a worker or human session loads on demand (`SKILL.md`).
+
+**Scorer** — a rubric plus tooling that grades a worker's output against a spec.
+_Avoid:_ verifier (that's a worker that runs a scorer).
+
+**Gate** — a point where work pauses for human approval before moving on.
+
+**Context** — always-on rules loaded into every session of a runtime, regardless of task.
+_Avoid:_ memory (memory is facts a runtime learned, not rules the refinery defines).

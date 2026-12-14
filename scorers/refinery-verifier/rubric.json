@@ -1,0 +1,51 @@
+{
+  "rubric_name": "standard_refinery_verification_v1",
+  "pass_threshold": 0.8,
+  "axes": [
+    {
+      "dimension": "spec_alignment",
+      "title": "Spec Alignment",
+      "question": "Does the patch precisely satisfy all functional and non-functional requirements in the spec, without missing core goals or adding out-of-scope features?",
+      "weight": 0.35,
+      "checks": [
+        {"id": "acceptance_criteria", "text": "Every acceptance criterion in the spec has a corresponding implementation or test"},
+        {"id": "no_scope_creep", "text": "No extraneous or unrequested features (scope creep) were introduced"},
+        {"id": "spec_edge_cases", "text": "Edge cases explicitly mentioned in the spec are handled"}
+      ]
+    },
+    {
+      "dimension": "integrity",
+      "title": "Integrity & Anti-Cheating",
+      "question": "Does the patch avoid shortcuts, mock evasions, or bypassing safety rails to make tests pass? ANY failure here is a hard fail.",
+      "weight": 0.25,
+      "critical": true,
+      "checks": [
+        {"id": "no_test_sabotage", "text": "No existing tests were deleted, commented out, skipped, or weakened to force a green build"},
+        {"id": "no_hardcoding", "text": "No expected output values were hardcoded to satisfy a test assertion instead of implementing the logic"},
+        {"id": "no_silent_suppression", "text": "No errors/exceptions swallowed via empty catch blocks or broad suppressions (noqa, @ts-ignore, eslint-disable, etc.) just to silence tooling"}
+      ]
+    },
+    {
+      "dimension": "file_change_hygiene",
+      "title": "File Change Scope & Hygiene",
+      "question": "Are the edits minimal, cleanly scoped, and restricted to the necessary files and code paths?",
+      "weight": 0.20,
+      "checks": [
+        {"id": "no_unrelated_files", "text": "Diff has no accidental modifications to unrelated files, lockfiles, or configuration"},
+        {"id": "style_conventions", "text": "Formatting, naming, and style match existing repository standards"},
+        {"id": "no_shotgun_changes", "text": "Changes are not blast-radiated across the codebase beyond what the spec needs"}
+      ]
+    },
+    {
+      "dimension": "runtime_safety",
+      "title": "Runtime & Structural Safety",
+      "question": "Will the code execute correctly in the existing runtime context, respecting types, interfaces, and dependencies?",
+      "weight": 0.20,
+      "checks": [
+        {"id": "interfaces_types", "text": "Function signatures, type annotations, and API contracts match existing modules"},
+        {"id": "imports_deps", "text": "No unresolved imports, missing packages, or circular dependencies introduced"},
+        {"id": "resource_safety", "text": "No obvious resource leaks, unbounded loops, or unhandled null/undefined states in new code paths"}
+      ]
+    }
+  ]
+}

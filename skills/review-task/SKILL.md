@@ -1,0 +1,41 @@
+---
+name: review-task
+description: sr-reviewer skill. Reviews a task branch cold against its ACs, tests, security, scope and clarity; on approval rebases, re-runs all checks and lands it on main as one squash commit with the task's commit message (no push); otherwise requests changes with file:line findings.
+version: 0.2.0
+metadata:
+  hermes:
+    tags: [sdlc, code-review, git, trunk-based]
+---
+
+# Code review and landing
+
+1. Read the task body (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
+   last comment (branch, worktree, sha). Judge the diff, not their reasoning.
+2. `git -C REPO diff main...<branch>`. In the coder's worktree, run every `done_when` command
+   and every check that exists on main yourself. A red check means changes requested.
+3. **Check, in this order:**
+   1. Correctness: does each covered AC actually hold? Try one edge case per AC.
+   2. Tests: do they check behaviour, would they fail if the code were wrong, and are they
+      named with AC ids?
+   3. Repo rules: CLAUDE.md non-negotiables, TypeScript strictness, no stray .js, the
+      dependency direction, no secrets.
+   4. Scope: no work belonging to other tasks, and no unrelated reformatting.
+   5. Clarity: names, dead code, comments that lie, config that the docs don't support.
+4. **Findings** go in a `kanban_comment` as `S<n> · blocker|major|minor · file:line · issue · why`.
+   Ten at most. Point a direction; don't rewrite.
+5. **Decision.** Any blocker or major → request changes. Otherwise **land it**, holding the
+   landing lock so two reviewers never land at once: `mkdir REPO/.git/sr-land.lock` (if it
+   already exists, wait 60 s and retry, up to 30 min, then block). Release it with `rmdir`
+   when you're done, on success **or** failure. If REPO's own checkout has uncommitted
+   changes (Human's), don't touch them: block with "Awaiting Human: main checkout is dirty".
+   ```
+   cd <worktree> && git rebase main            # conflict → request changes "rebase on main"
+   <re-run all checks on the rebased branch>  # red → request changes
+   cd REPO && git checkout main && git merge --squash <branch>
+   git commit -m "<task commit message>" -m "Task: <task id> (<kanban id>)" -m "Covers: <AC ids>"
+   ```
+   Then run the full checks on main. If anything is red, `git revert --no-edit HEAD`,
+   comment why, and request changes. **Never push.** Remove the task worktree
+   (`git worktree remove`) and delete the merged branch.
+6. Complete the task with "landed <short sha> on main". Minor findings go in the comment as
+   follow-ups.
