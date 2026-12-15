@@ -21,6 +21,7 @@ Subcommands
 pass/fail/na decides a `checked_by: script` check; the judge decides the rest,
 and on warn must give evidence.
 
+score prints result JSON; its `failed` lists each failed check with evidence.
 Exit codes of score: 0 PASS, 1 FAIL, 2 error.
 
 Rubric versioning: the scorer's rubric.yaml is published as its Langfuse prompt.
@@ -109,6 +110,8 @@ def load_results(path):
     """{script id: (status, [evidence])} from a --results file; {} without one."""
     if path is None:
         return {}
+    if not path:
+        raise ValueError("results file: empty path")
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -126,6 +129,11 @@ def load_results(path):
     except (OSError, ValueError) as ex:
         raise ValueError(f"results file {path}: {ex}") from None
     return out
+
+
+def has_text(evidence):
+    """True for a non-blank string."""
+    return isinstance(evidence, str) and bool(evidence.strip())
 
 
 def decided_by_script(check, results):
@@ -150,7 +158,7 @@ def apply_results(verdict, results):
             elif status == "warn":
                 entry = checks.get(cid)
                 evidence = entry.get("evidence") if isinstance(entry, dict) else None
-                if not (isinstance(evidence, str) and evidence.strip()):
+                if not has_text(evidence):
                     raise ValueError(f"{cid}: script `{sid}` warns; the judge must decide it and give evidence")
     return {**verdict, "checks": checks}
 
@@ -238,7 +246,7 @@ def compute(verdict):
     missing = sorted(set(valid) - set(checks))
     if unknown or missing:
         raise ValueError(f"verdict check ids mismatch; missing={missing} unknown={unknown}")
-    axes, hard_fails, warnings = {}, [], []
+    axes, hard_fails, warnings, failed = {}, [], [], []
     vsha = verdict.get("rubric_sha")
     if vsha and vsha != RUBRIC_SHA:
         warnings.append(f"verdict written against rubric sha {vsha}, scored with {RUBRIC_SHA}")
@@ -246,13 +254,17 @@ def compute(verdict):
         p = f = 0
         for c in ax["checks"]:
             cid = f"{ax['dimension']}.{c['id']}"
+            if not isinstance(checks[cid], dict):
+                raise ValueError(f"{cid}: check must be an object with status and evidence")
             st = str(checks[cid].get("status", "")).lower()
             if st not in ("pass", "fail", "na"):
                 raise ValueError(f"{cid}: status must be pass|fail|na, got {st!r}")
             p += st == "pass"
             f += st == "fail"
             if st == "fail":
-                if not str(checks[cid].get("evidence", "")).strip():
+                evidence = checks[cid].get("evidence")
+                failed.append({"check": cid, "evidence": evidence})
+                if not any(map(has_text, evidence if isinstance(evidence, list) else [evidence])):
                     warnings.append(f"{cid}: fail without evidence")
                 if ax.get("critical"):
                     hard_fails.append(cid)
@@ -265,7 +277,7 @@ def compute(verdict):
     verdict_label = "PASS" if (not hard_fails and overall >= RUBRIC["pass_threshold"]) else "FAIL"
     return {"overall": round(overall, 4), "raw": round(raw, 4), "verdict": verdict_label,
             "hard_fail": bool(hard_fails), "hard_fail_checks": hard_fails, "axes": axes,
-            "warnings": warnings}
+            "failed": failed, "warnings": warnings}
 
 
 # ---------------------------------------------------------------- langfuse
