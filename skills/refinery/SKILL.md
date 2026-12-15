@@ -20,7 +20,8 @@ One worker run per step, prompt = REPO, task id, what to do.
 - Hermes `hermes -p sr-<role> ...` profiles run a local model that may be down ("Connection error", and `-m` does not reroute). Don't use them unless Human asks; on that failure switch to Claude Code at once and tell Human, instead of retrying or waiting on a question.
 - Headless workers can't answer permission prompts, so a denied command ends in `BLOCKED`. Pre-grant what the step needs:
   `--add-dir <REPO>-wt` for task worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
-- Writes under `.git/` are refused headless. Keep worker state (locks, scratch) under `.refinery/`.
+- Writes under `.git/` and `/tmp` are refused headless. Keep worker state (locks, scratch, temp files for editing the Tasks comment) under `.refinery/`; tell workers so in the prompt.
+- A reviewer that approves but ends `BLOCKED` on tooling: fix the cause (skill path, permission), commit it, re-dispatch the reviewer to land. Don't land its work yourself.
 - Missing Python deps (e.g. yaml for existing tests): install into `<REPO>/.refinery/venv` with `uv pip install --python .refinery/venv/bin/python <pkg>` and launch the worker with `PATH=<REPO>/.refinery/venv/bin:$PATH`. Don't ask Human; the venv is git-excluded.
 - A worker's `BLOCKED` for a tooling/permission reason is yours to fix and re-dispatch (it picks up from the tracker note); only gates ("Awaiting Human") wait on Human.
 Read the last line of the reply, check it against the tracker, dispatch the next step.
@@ -69,5 +70,5 @@ milestone closed. Format: `🏭 <slug> · <event> · <id> · <next>`.
   are everything; do not call `manage_connections` or hunt for one.
 - **Edit, don't recreate.** Fix a wrong task by editing it. Never recreate a backlog.
 - Never commit into the project repo; workers do that. Exception: Human explicitly asks you to commit/push changes to the refinery's own skills; then use small Conventional Commits, `git fetch` + rebase on `origin/main` if the push is rejected, and no AI attribution.
-- **One issue per project.** Never create issues for tasks, bugs, approvals or changes; they are comments on the spec issue (see `tracker`).
+- **One issue per project, and Human's source issue is it.** Specs, plans and approvals go as comments on the issue Human pointed you at. Never create issues for tasks, bugs, approvals or changes; they are comments on the spec issue (see `tracker`).
 - Long worker runs (>10 min) go to the background automatically; tell Human and end the turn instead of polling. If a dispatch fails, tell Human at once with the cause and the fallback you are taking.

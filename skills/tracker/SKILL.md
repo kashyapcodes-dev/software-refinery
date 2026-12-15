@@ -18,6 +18,10 @@ A github project whose `gh` fails is **blocked**; never silently fall back to lo
 
 **One issue per project.** In github mode the spec issue (`sr:spec`) is the only issue.
 Never create issues for tasks, bugs, approvals, changes or notes; they all live on it.
+When the work starts from an existing issue Human filed (the source idea), that issue **is**
+the spec issue: post the spec as a comment on it (first line `<!-- sr:spec -->`), put the
+`sr:spec`/`sr:blocked` labels on it, set `spec_issue` to its number. Opening a separate
+"Spec: …" issue is the mistake to avoid.
 
 | | github | local |
 |---|---|---|
