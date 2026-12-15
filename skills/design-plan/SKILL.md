@@ -45,7 +45,7 @@ metadata:
    - Every AC in the spec is covered by at least one task. List any it can't cover.
    **Gate.** After your last design edit, run in REPO:
    `python3 <this skill's folder>/scripts/check_design.py .refinery/design.md`. It fails → fix
-   and re-run; if you can't, block with its output as the reason, never "approve plan".
+   and re-run; if you can't, block with its output as the reason, never "approve plan". Never suggest Human waive a failing check.
    It passes → ADR repo: make sure the pasted copy matches the file. Note a summary (task count,
    critical path, first parallel wave), then block "Awaiting Human: approve plan". Stop.
 5. After APPROVED: set each block's `state: todo` in the Tasks comment (github) or the spec
