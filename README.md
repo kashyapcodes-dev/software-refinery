@@ -22,6 +22,8 @@ The checkout is live: keep it on `main`; do branch work in a git worktree.
 | foreman (default profile) | Hermes | refinery |
 | verifier | Claude Code | scorer `refinery-verifier` |
 
+Scorers: `refinery-verifier`, `design-review` (advisory), both run by `scorers/refinery-verifier/refinery_verify.py`.
+
 Work is tracked in GitHub issues, or in `.refinery/spec.md` when unavailable (`tracker` skill).
 
 Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.
@@ -48,3 +50,17 @@ Rubric versioning: each distinct parsed content of `scorers/refinery-verifier/ru
 - `sync-rubric [--label production]`: publish/label the current rubric without scoring.
 - `score --dataset refinery-verifier-cases`: saves the case; runs are grouped as `refinery-verifier-rubric-v<N>`.
 - `score --dataset-item-id <id>`: re-score a saved case under the current rubric, then compare runs in Datasets.
+
+### design-review
+
+Same script, `--scorer design-review` before the subcommand (default: `refinery-verifier`). Rubric `scorers/design-review/rubric.yaml`, prompt `refinery-design-rubric`, scores `refinery_design_review_rubric.<axis>.<check>`. `REFINERY_VERIFIER_PROMPT` does not apply.
+
+```
+refinery_verify.py --scorer design-review rubric [--results r.json]
+refinery_verify.py --scorer design-review score --verdict v.json [--results r.json] [--dataset refinery-design-cases]
+refinery_verify.py --scorer design-review sync-rubric
+```
+
+`--results`: script check results, `{<script id>: {"status": "pass|fail|warn|na", "evidence": str or [str]}}`, keyed by a check's `script:` value. `pass`/`fail`/`na` decides a `checked_by: script` check; the judge decides the rest, and on `warn` must give evidence.
+
+`score` exit codes: 0 PASS, 1 FAIL, 2 error.

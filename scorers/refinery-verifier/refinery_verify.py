@@ -11,11 +11,22 @@ Subcommands
   sync-rubric  Publish rubric.yaml as a Langfuse prompt version (idempotent; score does it too).
   doctor       Check Langfuse config and connectivity.
 
-Rubric versioning: rubric.yaml is published as the Langfuse prompt
-REFINERY_VERIFIER_PROMPT (default refinery-verifier-rubric). Each distinct parsed
-content (not comments or layout) is one prompt version, found again via its label
-sha-<hash>. Score runs link to that version, so Langfuse shows scores per rubric
-version.
+--scorer picks the rubric (before the subcommand; default refinery-verifier):
+  refinery-verifier  rubric.yaml here; prompt REFINERY_VERIFIER_PROMPT
+                     (default refinery-verifier-rubric)
+  design-review      ../design-review/rubric.yaml; prompt refinery-design-rubric
+
+--results FILE (rubric, score): script check results,
+{<script id>: {"status": "pass|fail|warn|na", "evidence": str or [str]}}.
+pass/fail/na decides a `checked_by: script` check; the judge decides the rest,
+and on warn must give evidence.
+
+Exit codes of score: 0 PASS, 1 FAIL, 2 error.
+
+Rubric versioning: the scorer's rubric.yaml is published as its Langfuse prompt.
+Each distinct parsed content (not comments or layout) is one prompt version, found
+again via its label sha-<hash>. Score runs link to that version, so Langfuse shows
+scores per rubric version.
 
 Config file override: REFINERY_VERIFIER_ENV=/path/to/file. Real env vars always win.
 
@@ -26,21 +37,45 @@ import argparse, base64, datetime, hashlib, json, os, subprocess, sys, time, url
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RUBRIC_FILE = "rubric.yaml"
+SCORERS = {
+    "refinery-verifier": {
+        "rubric": HERE / "rubric.yaml", "prompt": "refinery-verifier-rubric",
+        "prompt_env": "REFINERY_VERIFIER_PROMPT", "score_name": "refinery_verification_rubric",
+        "tag": "refinery-verifier", "dataset_description": "Refinery verifier cases"},
+    "design-review": {
+        "rubric": HERE.parent / "design-review" / "rubric.yaml", "prompt": "refinery-design-rubric",
+        "prompt_env": None, "score_name": "refinery_design_review_rubric",
+        "tag": "refinery-design-review", "dataset_description": "Refinery design review cases"},
+}
+SCORER = SCORERS["refinery-verifier"]  # set by --scorer
 RUBRIC = RUBRIC_SHA = None  # set by load_rubric()
 MAX_TEXT = 200_000  # cap on spec/diff text stored in Langfuse
 
 
+def fail(message):
+    """Print a one-line error and exit 2 (1 means a FAIL verdict)."""
+    print(f"error: {' '.join(str(message).split())}", file=sys.stderr)
+    sys.exit(2)
+
+
 def load_rubric():
-    """Read the rubric. Exits with a one-line error if PyYAML is not installed."""
+    """Read the scorer's rubric. Exits 2 if PyYAML is missing or the file is malformed."""
     global RUBRIC, RUBRIC_SHA
+    path = SCORER["rubric"]
     try:
         import yaml
     except ImportError:
-        sys.exit(f"error: PyYAML is required to read {RUBRIC_FILE} and is not installed for {sys.executable}")
-    RUBRIC = yaml.safe_load((HERE / RUBRIC_FILE).read_text(encoding="utf-8"))
-    canonical = json.dumps(RUBRIC, sort_keys=True, separators=(",", ":"))
-    RUBRIC_SHA = hashlib.sha256(canonical.encode()).hexdigest()[:12]
+        fail(f"PyYAML is required to read {path.name} and is not installed for {sys.executable}")
+    try:
+        RUBRIC = yaml.safe_load(path.read_text(encoding="utf-8"))
+        canonical = json.dumps(RUBRIC, sort_keys=True, separators=(",", ":"))
+        RUBRIC_SHA = hashlib.sha256(canonical.encode()).hexdigest()[:12]
+        render_rubric()  # touches every text field, so a missing one fails here
+        for n in [RUBRIC["pass_threshold"], *(a["weight"] for a in RUBRIC["axes"])]:
+            if not isinstance(n, (int, float)):
+                raise ValueError(f"pass_threshold and weight must be numbers, got {n!r}")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as ex:
+        fail(f"malformed {path}: {type(ex).__name__}: {ex}")
 
 
 def env_file():
@@ -62,36 +97,104 @@ def load_env():
 
 
 def prompt_name():
-    return os.environ.get("REFINERY_VERIFIER_PROMPT") or "refinery-verifier-rubric"
+    return (SCORER["prompt_env"] and os.environ.get(SCORER["prompt_env"])) or SCORER["prompt"]
 
 
 def all_check_ids():
     return {f"{a['dimension']}.{c['id']}": a for a in RUBRIC["axes"] for c in a["checks"]}
 
 
+# ---------------------------------------------------------------- script results
+def load_results(path):
+    """{script id: (status, [evidence])} from a --results file; {} without one."""
+    if not path:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        out = {}
+        for sid, r in data.items():
+            status = r.get("status") if isinstance(r, dict) else None
+            if status not in ("pass", "fail", "warn", "na"):
+                raise ValueError(f"{sid}: status must be pass|fail|warn|na")
+            evidence = r.get("evidence", [])
+            evidence = [evidence] if isinstance(evidence, str) else evidence
+            if not (isinstance(evidence, list) and all(isinstance(e, str) for e in evidence)):
+                raise ValueError(f"{sid}: evidence must be a string or a list of strings")
+            out[sid] = (status, [e for e in evidence if e.strip()])
+    except (OSError, ValueError) as ex:
+        raise ValueError(f"results file {path}: {ex}") from None
+    return out
+
+
+def decided_by_script(check, results):
+    """True if the script's result is final, so the judge does not grade the check."""
+    return check.get("checked_by") == "script" and results.get(check.get("script"), ("warn",))[0] != "warn"
+
+
+def apply_results(verdict, results):
+    """The verdict with script-decided checks filled in. Raises if a warn lacks judge evidence."""
+    checks = verdict.get("checks", {})
+    if not isinstance(checks, dict):
+        raise ValueError("verdict checks must be an object")
+    checks = dict(checks)
+    for ax in RUBRIC["axes"]:
+        for c in ax["checks"]:
+            cid, sid = f"{ax['dimension']}.{c['id']}", c.get("script")
+            if sid not in results:
+                continue
+            status, evidence = results[sid]
+            if decided_by_script(c, results):
+                checks[cid] = {"status": status, "evidence": "; ".join(evidence)}
+            elif status == "warn":
+                entry = checks.get(cid)
+                if not (isinstance(entry, dict) and str(entry.get("evidence") or "").strip()):
+                    raise ValueError(f"{cid}: script `{sid}` warns; the judge must decide it and give evidence")
+    return {**verdict, "checks": checks}
+
+
 # ---------------------------------------------------------------- rubric
-def render_rubric():
+def render_rubric(results=None):
+    """The judge prompt. `results` (from load_results) pre-fills and annotates checks."""
+    results, asked = results or {}, []
     out = [f"# Rubric: {RUBRIC['rubric_name']} (sha {RUBRIC_SHA})", ""]
     for a in RUBRIC["axes"]:
         crit = " [CRITICAL: any fail = hard fail]" if a.get("critical") else ""
-        out.append(f"## {a['title']} (weight {a['weight']}){crit}\n{a['question']}")
+        out.append(f"## {a['title']} (weight {a['weight']}){crit}")
+        if a.get("question"):
+            out.append(a["question"])
         for c in a["checks"]:
-            out.append(f"- `{a['dimension']}.{c['id']}`: {c['text']}")
+            cid, sid = f"{a['dimension']}.{c['id']}", c.get("script")
+            note, evidence = "", []
+            if sid in results:
+                status, evidence = results[sid]
+                todo = ("already decided, do not grade" if decided_by_script(c, results) else
+                        "you decide; evidence required" if status == "warn" else "you decide")
+                note = f" [script `{sid}`: {status}; {todo}]"
+            if not decided_by_script(c, results):
+                asked.append(cid)
+            out.append(f"- `{cid}`: {c['text']}{note}")
+            out += [f"  - {e}" for e in evidence]
         out.append("")
     example = {"rubric_sha": RUBRIC_SHA,
                "checks": {k: {"status": "pass|fail|na", "evidence": "file:line or quote; required for fail"}
-                          for k in all_check_ids()},
+                          for k in asked},
                "summary": "2-4 sentences: overall assessment and the most important issues"}
     out += ["## Output format",
-            "Respond with ONLY one JSON object, every check id present:",
+            f"Respond with ONLY one JSON object, every {'listed ' if results else ''}check id present:",
             "```json", json.dumps(example, indent=2), "```",
             "Use `na` only when a check genuinely cannot apply (e.g. spec has no stated edge cases). "
             "Do not give benefit of the doubt: if you cannot find evidence a check holds, mark it fail."]
     return "\n".join(out)
 
 
-def cmd_rubric(_):
-    print(render_rubric())
+def cmd_rubric(a):
+    try:
+        results = load_results(a.results)
+    except ValueError as ex:
+        fail(ex)
+    print(render_rubric(results))
 
 
 # ---------------------------------------------------------------- context
@@ -101,8 +204,9 @@ def git(*args, cwd=None):
 
 def rubric_git_commit():
     """Last commit touching the rubric file in the scorer's own repo (not the repo under review)."""
-    c = git("log", "-1", "--format=%h", "--", RUBRIC_FILE, cwd=HERE).stdout.strip()
-    dirty = git("status", "--porcelain", "--", RUBRIC_FILE, cwd=HERE).stdout.strip()
+    f = SCORER["rubric"]
+    c = git("log", "-1", "--format=%h", "--", f.name, cwd=f.parent).stdout.strip()
+    dirty = git("status", "--porcelain", "--", f.name, cwd=f.parent).stdout.strip()
     return (c + ("-dirty" if dirty else "")) if c else None
 
 
@@ -207,7 +311,7 @@ class Langfuse:
         p = self.post("/api/public/v2/prompts", {
             "type": "text", "name": name, "prompt": render_rubric(),
             "config": {"rubric": RUBRIC, "rubric_sha": RUBRIC_SHA, "git_commit": g},
-            "labels": [sha_label, *labels], "tags": ["refinery-verifier"],
+            "labels": [sha_label, *labels], "tags": [SCORER["tag"]],
             "commitMessage": f"{RUBRIC['rubric_name']} sha {RUBRIC_SHA} (git {g})"})
         return {"name": name, "version": p["version"], "created": True}
 
@@ -238,8 +342,8 @@ class Langfuse:
         t = str(time.time_ns())
         span = {"traceId": trace_id, "spanId": uuid.uuid4().hex[:16], "name": name, "kind": 1,
                 "startTimeUnixNano": t, "endTimeUnixNano": t, "attributes": attrs}
-        body = {"resourceSpans": [{"resource": {"attributes": [kv("service.name", s_("refinery-verifier"))]},
-                                   "scopeSpans": [{"scope": {"name": "refinery-verifier"}, "spans": [span]}]}]}
+        body = {"resourceSpans": [{"resource": {"attributes": [kv("service.name", s_(SCORER["tag"]))]},
+                                   "scopeSpans": [{"scope": {"name": SCORER["tag"]}, "spans": [span]}]}]}
         self.post("/api/public/otel/v1/traces", body, {"x-langfuse-ingestion-version": "4"})
 
 
@@ -264,7 +368,7 @@ def push(res, verdict, a, meta):
     if a.diff_file: ti["diff"] = Path(a.diff_file).read_text()[:MAX_TEXT]
     out = {"verdict": res["verdict"], "overall": res["overall"], "summary": verdict.get("summary", ""),
            "checks": verdict["checks"]}
-    tags = ["refinery-verifier", RUBRIC["rubric_name"], f"rubric-sha:{RUBRIC_SHA}"]
+    tags = [SCORER["tag"], RUBRIC["rubric_name"], f"rubric-sha:{RUBRIC_SHA}"]
     if prompt:
         tags.append(f"rubric-v{prompt['version']}")
     lf.emit_span(trace_id, a.name, ti or None, out, meta, tags, own_trace=not a.trace_id,
@@ -291,7 +395,7 @@ def push(res, verdict, a, meta):
     info.update(trace_id=trace_id, scores_pushed=len(ids))
     item_id = a.dataset_item_id
     if a.dataset and not item_id:
-        lf.post("/api/public/v2/datasets", {"name": a.dataset, "description": "Refinery verifier cases"})
+        lf.post("/api/public/v2/datasets", {"name": a.dataset, "description": SCORER["dataset_description"]})
         item = lf.post("/api/public/dataset-items", {
             "datasetName": a.dataset, "input": ti or {"note": "no spec/diff supplied"},
             "expectedOutput": {"verdict": res["verdict"], "axes": {k: v["score"] for k, v in res["axes"].items()}},
@@ -327,7 +431,7 @@ def cmd_score(a):
     try:
         raw = sys.stdin.read() if a.verdict == "-" else Path(a.verdict).read_text()
         s, e = raw.find("{"), raw.rfind("}")  # tolerate prose / code fences around the JSON
-        verdict = json.loads(raw[s:e + 1])
+        verdict = apply_results(json.loads(raw[s:e + 1]), load_results(a.results))
         res = compute(verdict)
     except (ValueError, OSError) as ex:
         print(f"error: {ex}", file=sys.stderr)
@@ -380,15 +484,17 @@ def cmd_doctor(_):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--scorer", choices=SCORERS, default="refinery-verifier", help="which rubric")
     sp = p.add_subparsers(dest="cmd", required=True)
-    sp.add_parser("rubric").set_defaults(fn=cmd_rubric)
+    rb = sp.add_parser("rubric")
+    rb.set_defaults(fn=cmd_rubric)
     c = sp.add_parser("context")
     c.add_argument("--spec"); c.add_argument("--base"); c.add_argument("--diff-file")
     c.add_argument("--committed-only", action="store_true")
     c.set_defaults(fn=cmd_context)
     s = sp.add_parser("score")
     s.add_argument("--verdict", default="-", help="verdict JSON file, or - for stdin")
-    s.add_argument("--name", default="refinery_verification_rubric", help="Langfuse score/trace name")
+    s.add_argument("--name", help="Langfuse score/trace name (default per --scorer)")
     s.add_argument("--trace-id", help="attach scores to an existing trace (else a new one is created)")
     s.add_argument("--spec"); s.add_argument("--diff-file", help="stored on the trace for later dataset use")
     s.add_argument("--dataset", help="also add this case to a Langfuse dataset")
@@ -401,11 +507,17 @@ def main():
     s.add_argument("--meta", action="append", metavar="K=V")
     s.add_argument("--dry-run", action="store_true", help="compute only, no Langfuse call")
     s.set_defaults(fn=cmd_score)
+    for parser in (rb, s):
+        parser.add_argument("--results", metavar="FILE", help="script check results JSON")
     r = sp.add_parser("sync-rubric", help="publish rubric.yaml as a Langfuse prompt version")
     r.add_argument("--label", action="append", help="extra label for this version, e.g. production")
     r.set_defaults(fn=cmd_sync_rubric)
     sp.add_parser("doctor", help="check Langfuse config and connectivity").set_defaults(fn=cmd_doctor)
     a = p.parse_args()
+    global SCORER
+    SCORER = SCORERS[a.scorer]
+    if a.fn is cmd_score:
+        a.name = a.name or SCORER["score_name"]
     if a.fn is not cmd_context:
         load_rubric()
     sys.exit(a.fn(a) or 0)

@@ -71,8 +71,8 @@ class ScorerCase(unittest.TestCase):
         self.addCleanup(self.langfuse.server_close)
         self.addCleanup(self.langfuse.shutdown)
 
-    def run_scorer(self, *args, python_flags=(), stdin=None):
-        env = clean_env(LANGFUSE_PUBLIC_KEY="pk-fake", LANGFUSE_SECRET_KEY="sk-fake",
+    def run_scorer(self, *args, python_flags=(), stdin=None, env=None):
+        env = clean_env(**(env or {}), LANGFUSE_PUBLIC_KEY="pk-fake", LANGFUSE_SECRET_KEY="sk-fake",
                         LANGFUSE_HOST=f"http://127.0.0.1:{self.langfuse.server_port}")
         return subprocess.run([sys.executable, *python_flags, str(self.tmp / "scorers" / SCRIPT), *args],
                               input=stdin, capture_output=True, text=True, env=env, cwd=self.tmp, timeout=60)

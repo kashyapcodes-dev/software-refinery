@@ -70,6 +70,26 @@ class SyncRubric(ScorerCase):
         self.assertEqual(attrs["langfuse.observation.prompt.version"], {"intValue": "1"})
 
 
+class Malformed(ScorerCase):
+    def test_malformed_rubric_is_one_line_and_exits_2(self):
+        f = self.tmp / "scorers" / "refinery-verifier" / "rubric.yaml"
+        good = f.read_text()
+        bad = {"syntax": "axes: [unclosed\n", "empty": "", "not a mapping": "- a\n",
+               "missing key": good.replace("    weight: 0.35\n", ""),
+               "string weight": good.replace("weight: 0.35", "weight: high"),
+               "string threshold": good.replace("pass_threshold: 0.8", "pass_threshold: high")}
+        for what, text in bad.items():
+            for args in (["rubric"], ["doctor"], ["sync-rubric"], ["score", "--dry-run"]):
+                with self.subTest(what=what, args=args):
+                    f.write_text(text)
+                    r = self.run_scorer(*args, stdin="{}")
+                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                    self.assertEqual(r.stdout, "")
+                    self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+                    self.assertIn("rubric.yaml", r.stderr)
+        self.assertEqual(self.langfuse.posts, [])
+
+
 class NoPyYAML(ScorerCase):
     """`python -S` skips site-packages, so yaml cannot be imported."""
 
@@ -84,6 +104,7 @@ class NoPyYAML(ScorerCase):
             with self.subTest(args=args):
                 r = self.run_scorer(*args, python_flags=["-S"], stdin="{}")
                 self.assert_names_pyyaml(r)
+                self.assertEqual(r.returncode, 2)  # 1 is a FAIL verdict
                 self.assertEqual(len((r.stdout + r.stderr).strip().splitlines()), 1)
         self.assertEqual(self.langfuse.posts, [])
 

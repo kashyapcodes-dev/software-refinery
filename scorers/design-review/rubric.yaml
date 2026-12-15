@@ -1,0 +1,76 @@
+# Design-review rubric (#3). checked_by: script = verdict pre-filled from --results;
+# reviewer = judged. script: check id in the results file.
+rubric_name: refinery_design_review_v1
+pass_threshold: 0.8
+axes:
+  - dimension: module_depth
+    title: Deep modules & information hiding
+    weight: 0.30
+    checks:
+      - id: deep_modules
+        text: New/changed modules hide substantial work behind a small interface
+        checked_by: reviewer
+        script: interface_ratio      # warns only; reviewer decides
+      - id: no_info_leakage
+        text: No design decision (format, protocol, ordering) is known by more than one module
+        checked_by: reviewer
+        script: layer_contracts
+      - id: complexity_pulled_down
+        text: Hard cases are handled inside the module, not pushed to callers or config
+        checked_by: reviewer
+      - id: no_overexposure
+        text: Common use needs no knowledge of rare options
+        checked_by: reviewer
+  - dimension: layering
+    title: Each layer adds an abstraction
+    weight: 0.20
+    checks:
+      - id: no_pass_through
+        text: No method or layer that only forwards to another with the same signature
+        checked_by: script
+        script: pass_through
+      - id: no_private_reach
+        text: No module imports or uses another module's private parts
+        checked_by: script
+        script: layer_contracts
+  - dimension: errors
+    title: Define errors out of existence
+    weight: 0.15
+    checks:
+      - id: errors_minimized
+        text: New exceptions/raises are justified; error cases defined away or handled internally where possible
+        checked_by: reviewer
+        script: new_exceptions       # flags; reviewer judges
+  - dimension: naming_comments
+    title: Names, docstrings & comments
+    weight: 0.20
+    checks:
+      - id: public_docstrings
+        text: Every public interface has a docstring
+        checked_by: script
+        script: docstring_coverage
+      - id: no_vague_names
+        text: Names are precise; none from the vague-name deny-list
+        checked_by: script
+        script: vague_names
+      - id: comments_add_info
+        text: Comments explain why/units/invariants; none restate the code
+        checked_by: reviewer
+      - id: no_workaround_comments
+        text: No workaround comments; out-of-repo causes link an upstream issue
+        checked_by: script
+        script: workaround_comments   # reviewer also confirms cause was investigated
+      - id: no_commented_out_code
+        text: No commented-out code
+        checked_by: script
+        script: commented_out_code
+      - id: easy_to_describe
+        text: Each new module/function can be described in one or two plain sentences
+        checked_by: reviewer
+  - dimension: strategic
+    title: Strategic design
+    weight: 0.15
+    checks:
+      - id: strategic_change
+        text: The change leaves the design at least as clean as before (no tactical hacks)
+        checked_by: reviewer
