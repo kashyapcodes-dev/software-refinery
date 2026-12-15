@@ -1,6 +1,6 @@
 ---
 name: close-milestone
-description: sr-release skill. Closes a milestone after QA passes - writes the devlog from task notes (mistakes included), updates the spec status, blocks for Human's approval (Gate 3), then lands the close commit on main and tags locally. Never pushes or deploys.
+description: sr-release skill. Closes a milestone after QA passes - writes the devlog from task notes (mistakes included), updates the spec status, blocks for Human's approval (Gate 3), then publishes through a PR: pushes only the release branch, merges the PR into main, tags. Never pushes to main directly; never deploys.
 version: 0.2.0
 metadata:
   hermes:
@@ -22,12 +22,15 @@ metadata:
      `.refinery/<milestone>-release.md` (uncommitted): what landed (commit list), ACs, and
      what wasn't verifiable locally.
    - Run all checks.
-4. Note a summary, then block "Awaiting Human: approve closing <milestone> (branch
-   sr/close-<milestone>)". Stop.
-5. After APPROVED: rebase, squash-merge to main with `docs(<milestone>): close <milestone>`,
-   run the checks on main, `git tag -a <milestone> -m "<milestone> complete"`. **No push.**
-   Github tracker: close the spec issue (tasks live on it) with `gh issue close <n> --comment
-   "Closed in <milestone> (<main sha>); tagged locally, push pending Human."`. Verify with
-   `gh issue view <n> --json state`; report if it failed to close. This is the one
-   remote write release does besides comments. End `DONE` with the exact commands Human runs to publish:
-   `git push origin main && git push origin <milestone>`.
+4. **Open the PR.** Branch `sr/close-<milestone>` must contain every task commit on local main plus the
+   close commit. `git push -u origin sr/close-<milestone>` (the only branch release pushes), then
+   `gh pr create --base main --head sr/close-<milestone> --title "docs(<milestone>): close <milestone>"` with
+   release notes as body. Never push to `main`. Note a summary and the PR URL, then block
+   "Awaiting Human: approve closing <milestone> (PR <url>)". Stop.
+5. After APPROVED: `gh pr merge <pr> --merge` (merge commit, so task commits stay in history; no squash of the
+   milestone). `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
+   main. Tag the merge commit `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
+   Done only when `git rev-parse main origin/main` match and the PR state is MERGED; else block with the
+   cause. Github tracker: close the spec issue with `gh issue close <n> --comment "Closed in <milestone>
+   (<main sha>), merged via PR #<pr>."`, verify with `gh issue view <n> --json state`. Remote writes release
+   may do: its release branch, the PR and its merge, the tag, spec-issue comments/close. End `DONE`.
