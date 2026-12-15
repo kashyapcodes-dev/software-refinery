@@ -1,0 +1,201 @@
+"""checks.py engine tests (T1): output shape, exit codes, workaround + design-twice checks."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DIR = REPO / "scorers" / "design-review"
+IDS = {"docstring_coverage", "workaround_comments", "commented_out_code", "layer_contracts",
+       "pass_through", "interface_ratio", "new_exceptions", "vague_names", "design_twice_sections"}
+GOOD_DESIGN = REPO / "tests" / "fixtures" / "design-ok.md"
+
+
+def git(cwd, *args):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=env)
+
+
+class Case(unittest.TestCase):
+    """A throwaway git repo with one base commit; tests add uncommitted changes on top."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "proj"
+        self.root.mkdir()
+        self.script = DIR / "checks.py"
+        git(self.root, "init", "-q", "-b", "main")
+        self.write("README.md", "hi\n")
+        self.commit("base")
+
+    def write(self, name, text):
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def commit(self, msg="c"):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", msg)
+
+    def run_checks(self, base="HEAD", script=None):
+        git(self.root, "add", "-A")  # git diff only sees tracked/staged files
+        return subprocess.run([sys.executable, str(script or self.script), "--base", base],
+                              cwd=self.root, capture_output=True, text=True, timeout=60)
+
+    def result(self, base="HEAD", script=None):
+        r = self.run_checks(base, script)
+        return r.returncode, json.loads(r.stdout)
+
+    def copy_with_config(self, cfg):
+        """Copy script + config to a tmp dir (no code edit needed to change behaviour)."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        shutil.copy(self.script, tmp / "checks.py")
+        if isinstance(cfg, str):
+            (tmp / "checks.config.json").write_text(cfg)
+        else:
+            (tmp / "checks.config.json").write_text(json.dumps(cfg))
+        return tmp / "checks.py"
+
+
+class TestEngine(Case):
+    def test_ac1_all_ids_shape_exit0(self):
+        code, out = self.result()
+        self.assertEqual(code, 0)
+        self.assertEqual(set(out), IDS)
+        for v in out.values():
+            self.assertIn(v["status"], {"pass", "fail", "warn", "na"})
+            self.assertIsInstance(v["evidence"], list)
+            if v["status"] == "na":
+                self.assertTrue(v["reason"])
+
+    def test_ac1_fail_exits_1(self):
+        self.write("a.py", "# FIXME later\n")
+        code, out = self.result()
+        self.assertEqual(code, 1)
+        self.assertEqual(out["workaround_comments"]["status"], "fail")
+
+    def test_ac1_bad_ref_exit2(self):
+        self.assertEqual(self.run_checks("nope-ref").returncode, 2)
+
+    def test_ac1_deterministic(self):
+        self.write("a.py", "# hack\n# kludge\n")
+        self.write("b.ts", "// xxx\n")
+        self.assertEqual(self.run_checks().stdout, self.run_checks().stdout)
+
+    def test_ac1_legacy_debt_ignored(self):
+        self.write("old.py", "# FIXME old debt\n")
+        self.commit("legacy")
+        self.write("new.py", "x = 1\n")
+        code, out = self.result()
+        self.assertEqual(code, 0)
+        self.assertEqual(out["workaround_comments"]["status"], "pass")
+
+    def test_ac1_evidence_sorted_deduped_capped(self):
+        self.write("b.py", "# hack\n")
+        self.write("a.py", "# hack\n# hack\n")
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"]["evidence"], ["a.py:1", "a.py:2", "b.py:1"])
+        self.write("big.py", "# hack\n" * 200)
+        _, out = self.result()
+        self.assertLessEqual(len(out["workaround_comments"]["evidence"]), 50)
+
+    def test_malformed_config_exit2(self):
+        self.assertEqual(self.run_checks(script=self.copy_with_config("{not json")).returncode, 2)
+
+    def test_missing_config_keys_use_defaults(self):
+        self.write("a.py", "# hack\n")
+        code, out = self.result(script=self.copy_with_config({}))
+        self.assertEqual(code, 1)
+        self.assertEqual(out["workaround_comments"]["status"], "fail")
+
+    def test_ac7_warn_cap(self):
+        """Engine caps interface_ratio / new_exceptions at warn even if a check says fail."""
+        sys.path.insert(0, str(DIR))
+        self.addCleanup(sys.path.remove, str(DIR))
+        import checks
+        for cid in ("interface_ratio", "new_exceptions"):
+            self.assertEqual(checks.cap(cid, "fail"), "warn")
+            self.assertEqual(checks.cap(cid, "pass"), "pass")
+        self.assertEqual(checks.cap("vague_names", "fail"), "fail")
+
+    def test_crashing_check_becomes_na(self):
+        sys.path.insert(0, str(DIR))
+        self.addCleanup(sys.path.remove, str(DIR))
+        import checks
+
+        def boom(ctx):
+            raise RuntimeError("boom")
+        out = checks.run_check("x", boom, None)
+        self.assertEqual(out["status"], "na")
+        self.assertIn("boom", out["reason"])
+
+
+class TestWorkaround(Case):
+    def test_ac4_fail_without_url(self):
+        self.write("a.py", "x = 1  # temporary workaround\n")
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
+
+    def test_ac4_fail_ts(self):
+        self.write("a.ts", "// kludge\n")
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"]["status"], "fail")
+
+    def test_ac4_pass_with_url(self):
+        self.write("a.py", "# workaround for https://github.com/o/r/issues/1\n")
+        self.write("b.ts", "// HACK see http://example.com/issue/2\n")
+        code, out = self.result()
+        self.assertEqual((code, out["workaround_comments"]["status"]), (0, "pass"))
+
+    def test_ac4_url_must_be_same_line(self):
+        self.write("a.py", "# hack\n# https://github.com/o/r/issues/1\n")
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"]["evidence"], ["a.py:1"])
+
+    def test_ac6_words_from_config(self):
+        cfg = json.loads((DIR / "checks.config.json").read_text())
+        self.write("a.py", "# banana\n")
+        script = self.copy_with_config(cfg)
+        self.assertEqual(self.result(script=script)[1]["workaround_comments"]["status"], "pass")
+        cfg["workaround_comments"]["words"].append("banana")
+        script = self.copy_with_config(cfg)
+        self.assertEqual(self.result(script=script)[1]["workaround_comments"]["status"], "fail")
+
+    def test_other_language_ignored(self):
+        self.write("a.rb", "# hack\n")
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"]["status"], "pass")
+
+
+class TestDesignTwice(Case):
+    def design(self, text):
+        self.write(".refinery/design.md", text)
+
+    def test_ac8_missing_na(self):
+        _, out = self.result()
+        self.assertEqual(out["design_twice_sections"]["status"], "na")
+        self.assertTrue(out["design_twice_sections"]["reason"])
+
+    def test_ac8_invalid_fails_with_lines(self):
+        self.design("# Design\n\nnothing here\n")
+        code, out = self.result()
+        self.assertEqual(code, 1)
+        d = out["design_twice_sections"]
+        self.assertEqual(d["status"], "fail")
+        self.assertTrue(d["evidence"])
+
+    def test_ac8_valid_passes(self):
+        self.design(GOOD_DESIGN.read_text())
+        _, out = self.result()
+        self.assertEqual(out["design_twice_sections"]["status"], "pass")
+
+
+if __name__ == "__main__":
+    unittest.main()
