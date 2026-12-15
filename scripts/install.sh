@@ -3,6 +3,12 @@
 #   scripts/install.sh          install
 #   scripts/install.sh --check  verify only, change nothing
 set -u
+usage="usage: install.sh [--check | --help]   (no argument installs into ~/.claude and ~/.hermes)"
+case "$#:${1-}" in
+  0:|1:--check) ;;
+  1:--help|1:-h) echo "$usage"; exit 0 ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
 R="$(cd "$(dirname "$0")/.." && pwd -P)"
 CLAUDE="$HOME/.claude"
 HERMES="$HOME/.hermes"

@@ -1,7 +1,7 @@
 ---
 name: review-task
 description: sr-reviewer skill. Reviews a task branch cold against its ACs, tests, security, scope and clarity; on approval rebases, re-runs all checks and lands it on main as one squash commit with the task's commit message (no push); otherwise requests changes with file:line findings.
-version: 0.2.0
+version: 0.2.1
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
@@ -28,18 +28,17 @@ metadata:
         --verdict <file> --diff-file <diff> --dataset refinery-design-cases --task-id <id>
         --harness <claude-code|hermes> --verifier-model <your model>`.
       - If a check script wrote a results file, add `--results <file>` to both `rubric` and `score`.
-      - `score` prints no per-check results. Failed checks = the `fail`s in your verdict, plus
-        script-decided ones marked `fail` in the `rubric --results` output (with evidence).
-      - Exit 1 is expected only when `score` printed result JSON with a `verdict`. No such JSON
+      - `score` prints result JSON: `verdict` and `failed` (each failed check with evidence,
+        script-decided ones included). Exit 1 with that JSON is a design FAIL, expected. No JSON
         (traceback or `error:`) = not scored: note the error; it doesn't block landing.
-      - List **every** failed check in the findings note, with evidence, as `minor` at most (outside
-        the ten-finding cap). Design failures never cause changes requested, alone or together,
-        whatever the score, even if they also look like 3.5. Something a design check flags is
-        major or blocker only if it is also a defect under 3.1-3.4.
+      - List **every** entry of `failed` in the findings note as `minor` at most (outside the
+        ten-finding cap). The design grade and score never cause changes requested. A defect you
+        find under 3.1-3.5 keeps its severity even if a design check also flags it.
 4. **Findings** go in a note as `S<n> · blocker|major|minor · file:line · issue · why`.
    Ten at most. Point a direction; don't rewrite.
-5. **Decision.** Any blocker or major → request changes. Otherwise **land it**, holding the
-   landing lock so two reviewers never land at once: `mkdir REPO/.refinery/sr-land.lock` (if it
+5. **Decision.** A covered AC that fails in any case you tried is at least major, however
+   small its impact. Any blocker or major → request changes. Otherwise **land it**, holding the
+   landing lock so two reviewers never land at once: `mkdir REPO/.git/sr-land.lock` (if it
    already exists, wait 60 s and retry, up to 30 min, then block). Release it with `rmdir`
    when you're done, on success **or** failure. If REPO's own checkout has uncommitted
    changes (Human's), don't touch them: block with "Awaiting Human: main checkout is dirty".
