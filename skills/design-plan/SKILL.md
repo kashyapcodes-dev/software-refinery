@@ -1,6 +1,6 @@
 ---
 name: design-plan
-description: sr-architect skill. From an approved spec, writes a design and commit-sized tasks, blocks for approval (Gate 2), then records the tasks in the tracker (GitHub issues or the local spec file).
+description: sr-architect skill. From an approved spec, writes a design and commit-sized tasks, blocks for approval (Gate 2), then records the tasks under the spec (Tasks comment on the spec issue, or the local spec file).
 version: 0.2.0
 metadata:
   hermes:
@@ -14,7 +14,7 @@ metadata:
 3. **Design:** if the repo records decisions as ADRs, any new decision becomes an ADR
    *task* in the plan, not a file you write now. Otherwise write `.refinery/design.md` from
    `templates/design.md` (in this skill's folder). Use the most boring stack that fits.
-4. **Draft tasks** as task blocks (see `tracker`): github → a comment on the spec issue;
+4. **Draft tasks** as task blocks (see `tracker`): github → the single Tasks comment on the spec issue (`<!-- sr:tasks -->`);
    local → under `## Tasks` in `.refinery/spec.md`. Rules:
    - **One task = one squash commit** on main, with a conventional commit message that
      follows the repo's convention.
@@ -25,5 +25,5 @@ metadata:
    - Every AC in the spec is covered by at least one task. List any it can't cover.
    Note a summary (task count, critical path, first parallel wave), then block
    "Awaiting Human: approve plan". Stop.
-5. After APPROVED: github → create one `sr:task` issue per block in dependency order, using
-   `#<n>` in `depends_on`. Local → set each block's `state: todo`. End `DONE`.
+5. After APPROVED: set each block's `state: todo` in the Tasks comment (github) or the spec
+   file (local). Do **not** create issues. End `DONE`.

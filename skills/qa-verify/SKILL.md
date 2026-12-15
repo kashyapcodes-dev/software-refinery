@@ -19,6 +19,6 @@ metadata:
 4. Write `.refinery/<milestone>-qa.md` (uncommitted), with a table of
    `AC · ✅/❌/⏸ · evidence`, other issues, and the sha you tested.
 5. **All ✅** (⏸ allowed only for not-verifiable-locally) → note "QA pass @ <sha>", end `DONE`.
-6. **Any ❌** → for each, add a bug task (`sr:bug`, see `tracker`) with the repro, expected vs
+6. **Any ❌** → for each, add a bug task (`B<n>` block in the Tasks comment, see `tracker`; no new issue) with the repro, expected vs
    actual, and the AC id. Note "QA fail: N bugs", end `DONE`. The foreman reruns QA after them.
 7. If the same AC fails a 3rd time, block "Awaiting Human: <AC> keeps failing".

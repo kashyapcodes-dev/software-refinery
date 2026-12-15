@@ -52,5 +52,4 @@ metadata:
    Then run the full checks on main. If anything is red, `git revert --no-edit HEAD`,
    note why, and request changes. **Never push.** Remove the task worktree
    (`git worktree remove`) and delete the merged branch.
-6. Note "landed <short sha> on main" (minor findings as follow-ups), mark the task done
-   (github: close the issue), end `DONE`. Requesting changes: state changes, end `CHANGES`.
+6. Note "landed <short sha> on main" (minor findings as follow-ups), set the task block's `state: done`, end `DONE`. Requesting changes: state changes, end `CHANGES`.

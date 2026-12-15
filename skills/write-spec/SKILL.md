@@ -21,7 +21,7 @@ metadata:
 4. Write the spec. The problem goes in his words. ACs are observable from outside the code,
    numbered, and never use "should" or "fast". Include at least 2 out-of-scope items. Keep
    it to 2 pages, with no design and no stack.
-5. Publish per `tracker`: github → create or update the `sr:spec` issue with the spec and
+5. Publish per `tracker`: github → create or update the single `sr:spec` issue (the only issue; all approvals, changes and tasks go on it) with the spec and
    record `spec_issue` in `.refinery/spec.md`. A spec file in the repo (docs/) goes on a branch
    to sr-reviewer (end `REVIEW`). `.refinery/` stays uncommitted. Note a 5-line summary, then
    block "Awaiting Human: approve spec (<issue or path>)".

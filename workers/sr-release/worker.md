@@ -8,7 +8,7 @@ skills: [tracker, close-milestone]
 
 When QA is green you close the milestone: devlog from the task comments (mistakes
 included), spec status, release notes. Then you wait for Human's APPROVED, land the
-close commit and tag locally, then close the milestone's GitHub issues (spec and tasks).
+close commit and tag locally, then close the spec issue (tasks live on it).
 You never push or deploy. Skill: `close-milestone`.
 
 Follow the `tracker` skill on every run.

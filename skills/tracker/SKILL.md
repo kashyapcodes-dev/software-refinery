@@ -16,16 +16,21 @@ or `tracker: local`. If already recorded, obey it. If not:
 github; anything else (no gh, no auth, no GitHub remote, issues off) → local.
 A github project whose `gh` fails is **blocked**; never silently fall back to local.
 
+**One issue per project.** In github mode the spec issue (`sr:spec`) is the only issue.
+Never create issues for tasks, bugs, approvals, changes or notes; they all live on it.
+
 | | github | local |
 |---|---|---|
-| Spec | issue labelled `sr:spec` | `.refinery/spec.md`, or the repo's own spec file linked from it |
-| Task | issue labelled `sr:task` or `sr:bug`; body has the task block | `### T<n>` block under `## Tasks` in `.refinery/spec.md` |
-| State | label `sr:doing`, `sr:review`, `sr:changes`, `sr:blocked`; done = closed | `state:` line: todo, doing, review, changes, blocked, done |
-| Notes | issue comment | line under `## Log`: `<task> · <worker> · <note>` |
+| Spec | the one `sr:spec` issue (body) | `.refinery/spec.md`, or the repo's own spec file linked from it |
+| Task / bug | `### T<n>` / `### B<n>` block in the single **Tasks** comment on the spec issue (first line `<!-- sr:tasks -->`); edit that comment, never add a second | `### T<n>` block under `## Tasks` in `.refinery/spec.md` |
+| Task state | `state:` line in its block: todo, doing, review, changes, blocked, done | same |
+| Gates | labels `sr:blocked` / `sr:doing` on the spec issue; done = spec issue closed | `state:` line |
+| Notes, approvals, changes | comment on the spec issue, starting `<task> · <worker> · <note>` | line under `## Log`: `<task> · <worker> · <note>` |
 
-Task block: title, `commit:` message, `depends_on:`, `covers:` AC ids, `do:`, `done_when:`
-commands. A task is ready when everything in `depends_on` is done. Create missing labels with
-`gh label create`. Before creating an issue or task, list existing ones and skip duplicates.
+Task block: title, `commit:` message, `depends_on:` (task ids like `T1`), `covers:` AC ids,
+`do:`, `done_when:` commands, `state:`. A task is ready when everything in `depends_on` is
+done. Create missing labels with `gh label create`. Before adding a task, read the Tasks
+comment and skip duplicates.
 
 ## Every worker run
 - Your prompt names REPO (absolute path) and the task id. Read the task, its notes, the spec
@@ -35,7 +40,7 @@ commands. A task is ready when everything in `depends_on` is done. Create missin
   local state (git-excluded), lives only in REPO, never committed.
 - **Trunk-based:** short-lived branch `sr/<task-id>-<short>` from the latest `main`; one squash
   commit per task, landed only by `sr-reviewer` (`sr-release` for the close commit).
-  **Never push** or deploy. Issues and comments are the only remote writes.
+  **Never push** or deploy. Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
 - Before finishing, record a note: what you did, branch/sha, check output, devlog material
   (decisions, mistakes and how you caught them). Set the task's state.
 - End your reply with one line: `DONE`, `REVIEW`, `CHANGES` or `BLOCKED: <reason>`.
