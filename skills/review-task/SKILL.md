@@ -21,6 +21,21 @@ metadata:
       dependency direction, no secrets.
    4. Scope: no work belonging to other tasks, and no unrelated reformatting.
    5. Clarity: names, dead code, comments that lie, config that the docs don't support.
+   6. Design (advisory). Read `~/.software-refinery/context/design-principles.md`. In the coder's
+      worktree, with `S=~/.software-refinery/scorers/refinery-verifier/refinery_verify.py`:
+      - `python3 $S --scorer design-review rubric`; grade the diff; write the verdict JSON to a temp file.
+      - `git diff main...<branch>` to a temp file, then `python3 $S --scorer design-review score
+        --verdict <file> --diff-file <diff> --dataset refinery-design-cases --task-id <id>
+        --harness <claude-code|hermes> --verifier-model <your model>`.
+      - If a check script wrote a results file, add `--results <file>` to both `rubric` and `score`.
+      - `score` prints no per-check results. Failed checks = the `fail`s in your verdict, plus
+        script-decided ones marked `fail` in the `rubric --results` output (with evidence).
+      - Exit 1 is expected only when `score` printed result JSON with a `verdict`. No such JSON
+        (traceback or `error:`) = not scored: note the error; it doesn't block landing.
+      - List **every** failed check in the findings note, with evidence, as `minor` at most (outside
+        the ten-finding cap). Design failures never cause changes requested, alone or together,
+        whatever the score, even if they also look like 3.5. Something a design check flags is
+        major or blocker only if it is also a defect under 3.1-3.4.
 4. **Findings** go in a note as `S<n> · blocker|major|minor · file:line · issue · why`.
    Ten at most. Point a direction; don't rewrite.
 5. **Decision.** Any blocker or major → request changes. Otherwise **land it**, holding the
