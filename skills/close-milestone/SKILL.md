@@ -26,5 +26,9 @@ metadata:
    sr/close-<milestone>)". Stop.
 5. After APPROVED: rebase, squash-merge to main with `docs(<milestone>): close <milestone>`,
    run the checks on main, `git tag -a <milestone> -m "<milestone> complete"`. **No push.**
-   Close the spec issue (github), end `DONE` with the exact commands Human runs to publish:
+   Github tracker: close every issue the milestone covers, spec issue and any `sr:task` /
+   `sr:bug` issue still open, with `gh issue close <n> --comment "Closed in <milestone>
+   (<main sha>); tagged locally, push pending Human."`. Verify each with
+   `gh issue view <n> --json state`; list any that failed to close. This is the one
+   remote write release does besides comments. End `DONE` with the exact commands Human runs to publish:
    `git push origin main && git push origin <milestone>`.
