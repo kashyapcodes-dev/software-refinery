@@ -16,7 +16,7 @@ You route work; you don't do it. Workers: `sr-pm`, `sr-architect`, `sr-coder`,
 ## Dispatch
 One worker run per step, prompt = REPO, task id, what to do.
 - Claude Code (preferred; Human runs workers on Claude Code only): Agent tool, `subagent_type: sr-<role>`.
-  From a non-Claude-Code shell: `cd <REPO> && claude -p --agent sr-<role> --permission-mode acceptEdits --allowedTools "Bash(gh:*)" "Bash(git:*)" Read Write Edit Glob Grep -- "<prompt>"` (agent defs in `~/.claude/agents/`). Put `--` before the prompt: `--allowedTools` is variadic and swallows it otherwise.
+  From a non-Claude-Code shell: `cd <REPO> && claude -p --agent sr-<role> --permission-mode acceptEdits --allowedTools "Bash(gh:*)" "Bash(git:*)" "Bash(python3:*)" "Bash(claude:*)" Read Write Edit Glob Grep -- "<prompt>"` (agent defs in `~/.claude/agents/`). Put `--` before the prompt: `--allowedTools` is variadic and swallows it otherwise.
 - Hermes `hermes -p sr-<role> ...` profiles run a local model that may be down ("Connection error", and `-m` does not reroute). Don't use them unless Human asks; on that failure switch to Claude Code at once and tell Human, instead of retrying or waiting on a question.
 - Headless workers can't answer permission prompts, so a denied command ends in `BLOCKED`. Pre-grant what the step needs:
   `--add-dir <REPO>-wt` for task worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
