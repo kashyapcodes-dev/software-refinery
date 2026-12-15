@@ -21,10 +21,10 @@ Read `~/.software-refinery/context/design-principles.md` before grading.
    If the caller gave you a Langfuse trace id, add `--trace-id <ID>`.
 7. Design review (advisory), after step 6. In the commands above, add `--scorer design-review` before the subcommand:
    - `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py --scorer design-review rubric`, grade it, write a second verdict JSON.
-   - `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py --scorer design-review score --verdict <FILE> --spec <SPEC_FILE> --harness claude-code --verifier-model <your model> --dataset refinery-design-cases [--task-id <ID>] [--agent-model <writer model>]`
+   - `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py --scorer design-review score --verdict <FILE> --spec <SPEC_FILE> --harness claude-code --verifier-model <your model> --diff-file <DIFF_FILE> --dataset refinery-design-cases [--task-id <ID>] [--agent-model <writer model>]`
    - If a check script wrote a results file, add `--results <FILE>` to both commands.
-   - `score` prints no per-check results. Failed checks = the `fail`s in your verdict, plus script-decided ones marked `fail` in the `rubric --results` output (with evidence).
-   - Exit 1 is expected only when `score` printed result JSON with a `verdict`. No such JSON (traceback or `error:`) = design review not scored; say so with the error.
+   - `<DIFF_FILE>`: the step 2 `context` output saved to a temp file, so the dataset case can be re-graded.
+   - `score` prints result JSON: `verdict` and `failed` (each failed check with evidence, script-decided ones included). Exit 1 with that JSON is a design FAIL, expected. No JSON (traceback or `error:`) = design review not scored; say so with the error.
    - Design results never change the step 6 verdict or scores: only design failures means PASS, even if the design score is below threshold.
 8. Reply with: the verdict (PASS/FAIL), overall score, per-axis scores, every failed check with evidence, and whether Langfuse export succeeded. Do not soften failures. Then, separately, "Design (advisory)": score and every failed design check with evidence, as findings of severity `minor` at most.
 

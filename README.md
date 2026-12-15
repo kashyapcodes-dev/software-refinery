@@ -5,6 +5,7 @@ Versioned definition of my software refinery: workers, skills, scorers, context 
 ```
 scripts/install.sh          # link everything into ~/.claude and ~/.hermes (safe to re-run)
 scripts/install.sh --check  # verify, change nothing
+scripts/install.sh --help   # usage; other arguments are rejected
 ```
 
 Clone anywhere; `install.sh` links the repo at `~/.software-refinery`, so re-run it if you move the clone. It also enables the gitleaks pre-commit hook (needs `brew install gitleaks`).
@@ -43,7 +44,7 @@ LANGFUSE_SECRET_KEY=sk-lf-...
 
 Requirement: PyYAML for the workers' `python3` (the rubric is YAML). `install.sh` checks for it but never installs it. Homebrew Python is externally managed; one option: `python3 -m pip install --user --break-system-packages pyyaml`.
 
-Tests (local Langfuse stand-in, needs PyYAML): `python -m unittest discover -s tests`.
+Tests (local Langfuse stand-in): `python3 -m unittest discover -s tests`, with a `python3` that has PyYAML (a venv works).
 
 Rubric versioning: each distinct parsed content of `scorers/refinery-verifier/rubric.yaml` (comments and layout don't count) is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
 

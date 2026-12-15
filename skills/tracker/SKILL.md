@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.1.0
+version: 0.1.1
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -41,6 +41,9 @@ comment and skip duplicates.
 - **Trunk-based:** short-lived branch `sr/<task-id>-<short>` from the latest `main`; one squash
   commit per task, landed only by `sr-reviewer` (`sr-release` for the close commit).
   **Never push** or deploy. Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
+- Don't run a project's install or setup scripts against the real machine unless the task says
+  to; read a script before passing it a flag such as `--help`. Report anything you changed
+  outside REPO and its worktrees (links, config, installs), accidents included.
 - Before finishing, record a note: what you did, branch/sha, check output, devlog material
   (decisions, mistakes and how you caught them). Set the task's state.
 - End your reply with one line: `DONE`, `REVIEW`, `CHANGES` or `BLOCKED: <reason>`.

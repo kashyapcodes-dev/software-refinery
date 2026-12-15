@@ -99,6 +99,34 @@ class Scorer(DesignCase):
         self.assertEqual(json.loads(r.stdout)["verdict"], "FAIL")
 
 
+class Output(DesignCase):
+    def test_score_lists_failed_checks_with_evidence(self):
+        results = {"pass_through": {"status": "fail", "evidence": ["a.py:1"]}}
+        v = verdict(omit=["layering.no_pass_through"],
+                    strategic__strategic_change={"status": "fail", "evidence": "b.py:2 hack"})
+        r = self.score(v, results, "--dry-run")
+        self.assertEqual(json.loads(r.stdout)["failed"],
+                         [{"check": "layering.no_pass_through", "evidence": "a.py:1"},
+                          {"check": "strategic.strategic_change", "evidence": "b.py:2 hack"}], r.stderr)
+
+    def test_non_object_check_entry_is_an_error_not_a_fail(self):
+        for entry in ("pass", None, ["pass"]):
+            with self.subTest(entry=entry):
+                r = self.score(verdict(strategic__strategic_change=entry))
+                self.assertEqual(r.returncode, 2, r.stdout)
+                self.assertIn("strategic.strategic_change", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.langfuse.posts, [])
+
+    def test_blank_evidence_on_a_fail_is_warned(self):
+        for evidence, warned in (([""], True), ("  ", True), (None, True),
+                                 ("a.py:1", False), (["a.py:1"], False)):
+            with self.subTest(evidence=evidence):
+                entry = {"status": "fail", "evidence": evidence}
+                r = self.score(verdict(strategic__strategic_change=entry), None, "--dry-run")
+                self.assertEqual(bool(json.loads(r.stdout)["warnings"]), warned, r.stdout)
+
+
 class Results(DesignCase):
     def test_ac11_script_verdict_overrides_judge(self):
         results = {"pass_through": {"status": "fail", "evidence": ["a.py:1", "b.py:2"]},
@@ -152,7 +180,7 @@ class Results(DesignCase):
             with self.subTest(cmd=cmd):
                 r = self.design(cmd, "--results", "", stdin=verdict())
                 self.assertEqual(r.returncode, 2, r.stdout)
-                self.assertIn("results file", r.stderr)
+                self.assertIn("results file: empty path", r.stderr)
                 self.assertNotIn("Traceback", r.stderr)
         self.assertEqual(self.langfuse.posts, [])
 
