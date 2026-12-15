@@ -44,6 +44,9 @@ if [ $CHECK = 0 ]; then git -C "$R" config core.hooksPath .githooks; fi
 [ "$(git -C "$R" config core.hooksPath)" = .githooks ] && ok "pre-commit hook" || bad "core.hooksPath not set"
 command -v gitleaks >/dev/null && ok "gitleaks" || bad "gitleaks missing: brew install gitleaks"
 
+step "Python"
+python3 -c 'import yaml' 2>/dev/null && ok "PyYAML" || bad "PyYAML missing for $(command -v python3): the scorer needs it (see README)"
+
 step "Claude Code"
 for s in "$R"/skills/*/; do s="${s%/}"; link "$s" "$CLAUDE/skills/$(basename "$s")"; done
 for w in "${CLAUDE_WORKERS[@]}"; do link "$R/workers/$w/worker.md" "$CLAUDE/agents/$w.md"; done

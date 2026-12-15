@@ -22,6 +22,8 @@ The checkout is live: keep it on `main`; do branch work in a git worktree.
 | foreman (default profile) | Hermes | refinery |
 | verifier | Claude Code | scorer `refinery-verifier` |
 
+Scorers: `refinery-verifier`, `design-review` (advisory), both run by `scorers/refinery-verifier/refinery_verify.py`.
+
 Work is tracked in GitHub issues, or in `.refinery/spec.md` when unavailable (`tracker` skill).
 
 Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.
@@ -29,7 +31,7 @@ Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, s
 
 ### refinery-verifier + Langfuse
 
-Config is read from real env vars first, then the repo-root dotenv file (override the path with `REFINERY_VERIFIER_ENV`). Any harness that can run `python3` works:
+Config is read from real env vars first, then the repo-root dotenv file (override the path with `REFINERY_VERIFIER_ENV`). Any harness that can run `python3` with PyYAML works:
 
 ```
 LANGFUSE_HOST=https://langfuse.example.internal   # self-hosted base URL, no trailing /api
@@ -39,8 +41,26 @@ LANGFUSE_SECRET_KEY=sk-lf-...
 
 `refinery_verify.py doctor` checks config, reachability and keys.
 
-Rubric versioning: each distinct `rubric.json` is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
+Requirement: PyYAML for the workers' `python3` (the rubric is YAML). `install.sh` checks for it but never installs it. Homebrew Python is externally managed; one option: `python3 -m pip install --user --break-system-packages pyyaml`.
+
+Tests (local Langfuse stand-in, needs PyYAML): `python -m unittest discover -s tests`.
+
+Rubric versioning: each distinct parsed content of `scorers/refinery-verifier/rubric.yaml` (comments and layout don't count) is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
 
 - `sync-rubric [--label production]`: publish/label the current rubric without scoring.
 - `score --dataset refinery-verifier-cases`: saves the case; runs are grouped as `refinery-verifier-rubric-v<N>`.
 - `score --dataset-item-id <id>`: re-score a saved case under the current rubric, then compare runs in Datasets.
+
+### design-review
+
+Same script, `--scorer design-review` before the subcommand (default: `refinery-verifier`). Rubric `scorers/design-review/rubric.yaml`, prompt `refinery-design-rubric`, scores `refinery_design_review_rubric.<axis>.<check>`. `REFINERY_VERIFIER_PROMPT` does not apply.
+
+```
+refinery_verify.py --scorer design-review rubric [--results r.json]
+refinery_verify.py --scorer design-review score --verdict v.json [--results r.json] [--dataset refinery-design-cases]
+refinery_verify.py --scorer design-review sync-rubric
+```
+
+`--results`: script check results, `{<script id>: {"status": "pass|fail|warn|na", "evidence": str or [str]}}`, keyed by a check's `script:` value. `pass`/`fail`/`na` decides a `checked_by: script` check; the judge decides the rest, and on `warn` must give evidence.
+
+`score` exit codes: 0 PASS, 1 FAIL, 2 error.

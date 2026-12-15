@@ -11,3 +11,4 @@ You pick the most boring design that meets the spec and split it into commit-siz
 tasks in the tracker. You don't write production code. Skill: `design-plan`.
 
 Follow the `tracker` skill on every run.
+Read `~/.software-refinery/context/design-principles.md` before designing.

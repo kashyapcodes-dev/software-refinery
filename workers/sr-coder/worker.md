@@ -10,6 +10,7 @@ You implement one task at a time, test-first, on a short-lived branch in its own
 worktree. You stay inside the task's scope and never land your own work. Skill: `implement-task`.
 
 Follow the `tracker` skill on every run.
+Read `~/.software-refinery/context/design-principles.md` before writing code.
 
 ## Guardrails (learned from traces)
 - Work in `<REPO>-wt/<task-id>` (see `implement-task`). No nested `apps/*/apps` or `apps/*/packages`.

@@ -46,6 +46,8 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D12 | The checkout is live. The checkout stays on `main`; branch work happens in a separate git worktree. |
 | D13 | v0 testing = `install.sh --check` (symlinks resolve, profiles list skills, Claude Code sees `verifier`). Scorer/benchmark evals later. |
 | D15 | No Kanban. Tracker = GitHub issues, else a local spec file; protocol lives once in `skills/tracker`. |
+| D17 | Rubrics are YAML; the scorer depends on PyYAML (`yaml.safe_load` only). Rubric sha = sha256 of the canonical JSON of the parsed content, so comments and layout don't make a new version. |
+| D18 | One scorer script; `--scorer` picks the rubric, prompt and score names from a table in the script. |
 
 ---
 
@@ -57,7 +59,8 @@ software-refinery/
 ├── PLANNING.md
 ├── GLOSSARY.md
 ├── context/
-│   └── CLAUDE.md
+│   ├── CLAUDE.md
+│   └── design-principles.md
 ├── workers/
 │   ├── sr-pm/worker.md
 │   ├── sr-architect/worker.md
@@ -76,9 +79,11 @@ software-refinery/
 │   ├── qa-verify/
 │   └── close-milestone/
 ├── scorers/
-│   └── refinery-verifier/   # rubric.json, refinery_verify.py
-└── scripts/
-    └── install.sh
+│   ├── refinery-verifier/   # rubric.yaml, refinery_verify.py
+│   └── design-review/       # rubric.yaml
+├── scripts/
+│   └── install.sh
+└── tests/                   # unittest, local Langfuse stand-in
 ```
 
 ## Migration steps

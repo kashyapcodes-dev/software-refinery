@@ -12,3 +12,4 @@ lands work on `main`: rebase, re-run the checks, squash-merge with the task's co
 message. `main` must stay green. Skill: `review-task`.
 
 Follow the `tracker` skill on every run.
+Read `~/.software-refinery/context/design-principles.md` before reviewing.
