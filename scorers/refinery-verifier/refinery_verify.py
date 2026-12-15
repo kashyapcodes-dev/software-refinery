@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Refinery verification rubric: prompt, context, and scoring + Langfuse export.
 
-Zero third-party dependencies (stdlib only) so it runs the same under
-Claude Code, Hermes, or CI.
+Only third-party dependency: PyYAML, to read the rubric (every subcommand but
+context). Runs the same under Claude Code, Hermes, or CI.
 
 Subcommands
   rubric       Print the rubric as a judge prompt (with the verdict JSON schema).
   context      Print spec + git diff for the judge to read.
   score        Read a judge verdict (JSON), compute scores, push to Langfuse.
-  sync-rubric  Publish rubric.json as a Langfuse prompt version (idempotent; score does it too).
+  sync-rubric  Publish rubric.yaml as a Langfuse prompt version (idempotent; score does it too).
   doctor       Check Langfuse config and connectivity.
 
-Rubric versioning: rubric.json is published as the Langfuse prompt
-REFINERY_VERIFIER_PROMPT (default refinery-verifier-rubric). Each distinct file
-content is one prompt version, found again via its label sha-<hash>. Score runs
-link to that version, so Langfuse shows scores per rubric version.
+Rubric versioning: rubric.yaml is published as the Langfuse prompt
+REFINERY_VERIFIER_PROMPT (default refinery-verifier-rubric). Each distinct parsed
+content (not comments or layout) is one prompt version, found again via its label
+sha-<hash>. Score runs link to that version, so Langfuse shows scores per rubric
+version.
 
 Config file override: REFINERY_VERIFIER_ENV=/path/to/file. Real env vars always win.
 
@@ -25,10 +26,21 @@ import argparse, base64, datetime, hashlib, json, os, subprocess, sys, time, url
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RUBRIC_BYTES = (HERE / "rubric.json").read_bytes()
-RUBRIC = json.loads(RUBRIC_BYTES)
-RUBRIC_SHA = hashlib.sha256(RUBRIC_BYTES).hexdigest()[:12]
+RUBRIC_FILE = "rubric.yaml"
+RUBRIC = RUBRIC_SHA = None  # set by load_rubric()
 MAX_TEXT = 200_000  # cap on spec/diff text stored in Langfuse
+
+
+def load_rubric():
+    """Read the rubric. Exits with a one-line error if PyYAML is not installed."""
+    global RUBRIC, RUBRIC_SHA
+    try:
+        import yaml
+    except ImportError:
+        sys.exit(f"error: PyYAML is required to read {RUBRIC_FILE} and is not installed for {sys.executable}")
+    RUBRIC = yaml.safe_load((HERE / RUBRIC_FILE).read_text(encoding="utf-8"))
+    canonical = json.dumps(RUBRIC, sort_keys=True, separators=(",", ":"))
+    RUBRIC_SHA = hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
 
 def env_file():
@@ -88,9 +100,9 @@ def git(*args, cwd=None):
 
 
 def rubric_git_commit():
-    """Last commit touching rubric.json in the scorer's own repo (not the repo under review)."""
-    c = git("log", "-1", "--format=%h", "--", "rubric.json", cwd=HERE).stdout.strip()
-    dirty = git("status", "--porcelain", "--", "rubric.json", cwd=HERE).stdout.strip()
+    """Last commit touching the rubric file in the scorer's own repo (not the repo under review)."""
+    c = git("log", "-1", "--format=%h", "--", RUBRIC_FILE, cwd=HERE).stdout.strip()
+    dirty = git("status", "--porcelain", "--", RUBRIC_FILE, cwd=HERE).stdout.strip()
     return (c + ("-dirty" if dirty else "")) if c else None
 
 
@@ -182,7 +194,7 @@ class Langfuse:
         return self.req("GET", path)
 
     def ensure_rubric_version(self, labels=()):
-        """Return {name, version, created}; publish rubric.json as a new prompt version if its sha is new."""
+        """Return {name, version, created}; publish the rubric as a new prompt version if its sha is new."""
         name, sha_label = prompt_name(), f"sha-{RUBRIC_SHA}"
         q = urllib.parse.quote(name, safe="")
         found = self.get(f"/api/public/v2/prompts/{q}?label={sha_label}")
@@ -389,11 +401,13 @@ def main():
     s.add_argument("--meta", action="append", metavar="K=V")
     s.add_argument("--dry-run", action="store_true", help="compute only, no Langfuse call")
     s.set_defaults(fn=cmd_score)
-    r = sp.add_parser("sync-rubric", help="publish rubric.json as a Langfuse prompt version")
+    r = sp.add_parser("sync-rubric", help="publish rubric.yaml as a Langfuse prompt version")
     r.add_argument("--label", action="append", help="extra label for this version, e.g. production")
     r.set_defaults(fn=cmd_sync_rubric)
     sp.add_parser("doctor", help="check Langfuse config and connectivity").set_defaults(fn=cmd_doctor)
     a = p.parse_args()
+    if a.fn is not cmd_context:
+        load_rubric()
     sys.exit(a.fn(a) or 0)
 
 

@@ -29,7 +29,7 @@ Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, s
 
 ### refinery-verifier + Langfuse
 
-Config is read from real env vars first, then the repo-root dotenv file (override the path with `REFINERY_VERIFIER_ENV`). Any harness that can run `python3` works:
+Config is read from real env vars first, then the repo-root dotenv file (override the path with `REFINERY_VERIFIER_ENV`). Any harness that can run `python3` with PyYAML works:
 
 ```
 LANGFUSE_HOST=https://langfuse.example.internal   # self-hosted base URL, no trailing /api
@@ -39,7 +39,11 @@ LANGFUSE_SECRET_KEY=sk-lf-...
 
 `refinery_verify.py doctor` checks config, reachability and keys.
 
-Rubric versioning: each distinct `rubric.json` is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
+Requirement: PyYAML for the workers' `python3` (the rubric is YAML). `install.sh` checks for it but never installs it. Homebrew Python is externally managed; one option: `python3 -m pip install --user --break-system-packages pyyaml`.
+
+Tests (local Langfuse stand-in, needs PyYAML): `python -m unittest discover -s tests`.
+
+Rubric versioning: each distinct parsed content of `scorers/refinery-verifier/rubric.yaml` (comments and layout don't count) is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
 
 - `sync-rubric [--label production]`: publish/label the current rubric without scoring.
 - `score --dataset refinery-verifier-cases`: saves the case; runs are grouped as `refinery-verifier-rubric-v<N>`.

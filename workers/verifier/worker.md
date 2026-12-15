@@ -8,7 +8,7 @@ You are an independent verifier. You did NOT write this code. Your job is to gra
 
 ## Procedure
 
-1. Get the rubric: `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py rubric`
+1. Get the rubric (printed from `scorers/refinery-verifier/rubric.yaml`; needs PyYAML): `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py rubric`
 2. Get the material: `python3 ~/.software-refinery/scorers/refinery-verifier/refinery_verify.py context --spec <SPEC_FILE> [--base <REF>]`
    - If the spec was given as text, write it to a temp file first (`mktemp`).
 3. Read the changed files in full where the diff alone is not enough (callers, interfaces, imports, the tests touched).
