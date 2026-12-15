@@ -134,6 +134,28 @@ class Results(DesignCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.recorded()["layering.no_pass_through"], ("fail", "a.py:1 forwards"))
 
+    def test_ac12_warn_evidence_must_be_a_non_blank_string(self):
+        warn = {"pass_through": {"status": "warn", "evidence": ["a.py:1"]},
+                "interface_ratio": {"status": "warn", "evidence": ["b.py:2"]}}
+        for cid in ("layering.no_pass_through", "module_depth.deep_modules"):
+            for evidence in ([""], ["  "], [None], {"file": ""}, True, ["a.py:1"]):
+                with self.subTest(cid=cid, evidence=evidence):
+                    v = json.loads(verdict())
+                    v["checks"][cid] = {"status": "pass", "evidence": evidence}
+                    r = self.score(json.dumps(v), warn)
+                    self.assertEqual(r.returncode, 2, r.stdout)
+                    self.assertIn(cid, r.stderr)
+        self.assertEqual(self.langfuse.posts, [])
+
+    def test_ac14_empty_results_path_is_an_error(self):
+        for cmd in ("score", "rubric"):
+            with self.subTest(cmd=cmd):
+                r = self.design(cmd, "--results", "", stdin=verdict())
+                self.assertEqual(r.returncode, 2, r.stdout)
+                self.assertIn("results file", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.langfuse.posts, [])
+
     def test_ac13_reviewer_check_is_judged_and_shown_script_result(self):
         results = {"new_exceptions": {"status": "fail", "evidence": ["e.py:9 raise X"]}}
         r = self.design("rubric", *self.results(results))

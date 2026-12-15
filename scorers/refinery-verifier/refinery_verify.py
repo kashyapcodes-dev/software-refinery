@@ -107,7 +107,7 @@ def all_check_ids():
 # ---------------------------------------------------------------- script results
 def load_results(path):
     """{script id: (status, [evidence])} from a --results file; {} without one."""
-    if not path:
+    if path is None:
         return {}
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -149,7 +149,8 @@ def apply_results(verdict, results):
                 checks[cid] = {"status": status, "evidence": "; ".join(evidence)}
             elif status == "warn":
                 entry = checks.get(cid)
-                if not (isinstance(entry, dict) and str(entry.get("evidence") or "").strip()):
+                evidence = entry.get("evidence") if isinstance(entry, dict) else None
+                if not (isinstance(evidence, str) and evidence.strip()):
                     raise ValueError(f"{cid}: script `{sid}` warns; the judge must decide it and give evidence")
     return {**verdict, "checks": checks}
 

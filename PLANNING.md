@@ -59,7 +59,8 @@ software-refinery/
 ├── PLANNING.md
 ├── GLOSSARY.md
 ├── context/
-│   └── CLAUDE.md
+│   ├── CLAUDE.md
+│   └── design-principles.md
 ├── workers/
 │   ├── sr-pm/worker.md
 │   ├── sr-architect/worker.md
