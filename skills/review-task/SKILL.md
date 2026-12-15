@@ -39,7 +39,7 @@ metadata:
 4. **Findings** go in a note as `S<n> · blocker|major|minor · file:line · issue · why`.
    Ten at most. Point a direction; don't rewrite.
 5. **Decision.** Any blocker or major → request changes. Otherwise **land it**, holding the
-   landing lock so two reviewers never land at once: `mkdir REPO/.git/sr-land.lock` (if it
+   landing lock so two reviewers never land at once: `mkdir REPO/.refinery/sr-land.lock` (if it
    already exists, wait 60 s and retry, up to 30 min, then block). Release it with `rmdir`
    when you're done, on success **or** failure. If REPO's own checkout has uncommitted
    changes (Human's), don't touch them: block with "Awaiting Human: main checkout is dirty".
