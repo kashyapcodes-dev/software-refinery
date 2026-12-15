@@ -277,5 +277,84 @@ class TestPythonAst(Case):
         self.assertEqual(self.status("docstring_coverage")["status"], "pass")
 
 
+class TestNewExceptions(Case):
+    def status(self, name, text):
+        self.write(name, text)
+        # Exit code is not asserted: other checks (docstring_coverage) may fail
+        # on these minimal fixtures. "Never fails" is covered by status == warn.
+        return self.result()[1]["new_exceptions"]
+
+    def test_ac7_py_raise_warns(self):
+        v = self.status("a.py", "def f():\n    raise ValueError('x')\n")
+        self.assertEqual(v["status"], "warn")
+        self.assertEqual(v["evidence"], ["a.py:2"])
+
+    def test_py_exception_class_warns(self):
+        self.assertEqual(self.status("a.py", "class Boom(Exception):\n    pass\n")["status"], "warn")
+
+    def test_py_pass(self):
+        self.assertEqual(self.status("a.py", "def f():\n    return 1\n")["status"], "pass")
+
+    def test_ac7_ts_throw_warns(self):
+        v = self.status("a.ts", "export function f() {\n  throw new Error('x');\n}\n")
+        self.assertEqual((v["status"], v["evidence"]), ("warn", ["a.ts:2"]))
+
+    def test_ts_error_class_warns(self):
+        self.assertEqual(self.status("a.ts", "class Boom extends Error {}\n")["status"], "warn")
+
+    def test_ts_pass(self):
+        self.assertEqual(self.status("a.ts", "export const f = () => 1;\n")["status"], "pass")
+
+    def test_legacy_raise_ignored(self):
+        self.write("a.py", "def f():\n    raise ValueError('x')\n")
+        self.commit()
+        self.write("a.py", "def f():\n    raise ValueError('x')\n\n\ndef g():\n    return 1\n")
+        self.assertEqual(self.result()[1]["new_exceptions"]["status"], "pass")
+
+
+class TestVagueNames(Case):
+    def status(self, name, text, script=None):
+        self.write(name, text)
+        return self.result(script=script)[1]["vague_names"]
+
+    def test_py_fail_variants(self):
+        v = self.status("a.py", "def helper(x):\n    return x\n\n\ndef g(data):\n    tmp = 1\n    return tmp\n")
+        self.assertEqual(v["status"], "fail")
+        self.assertEqual(v["evidence"], ["a.py:1", "a.py:5", "a.py:6"])
+
+    def test_py_pass(self):
+        v = self.status("a.py", "def total(prices):\n    return sum(prices)\n")
+        self.assertEqual(v["status"], "pass")
+
+    def test_py_use_not_binding_passes(self):
+        v = self.status("a.py", "def total(prices):\n    return prices.data\n")
+        self.assertEqual(v["status"], "pass")
+
+    def test_py_legacy_name_ignored(self):
+        self.write("a.py", "tmp = 1\n")
+        self.commit()
+        self.write("a.py", "tmp = 1\nprice = 2\n")
+        self.assertEqual(self.result()[1]["vague_names"]["status"], "pass")
+
+    def test_py_syntax_error_does_not_crash(self):
+        self.assertEqual(self.status("a.py", "def (:\n")["status"], "pass")
+
+    def test_ts_fail(self):
+        v = self.status("a.ts", "const data = 1;\nexport function helper() {}\nlet ok = 2;\n")
+        self.assertEqual((v["status"], v["evidence"]), ("fail", ["a.ts:1", "a.ts:2"]))
+
+    def test_ts_pass(self):
+        self.assertEqual(self.status("a.ts", "const price = 1;\n")["status"], "pass")
+
+    def test_ac6_deny_list_edit_flips_result(self):
+        src = "def total(prices):\n    return sum(prices)\n"
+        self.assertEqual(self.status("a.py", src)["status"], "pass")
+        script = self.copy_with_config({"vague_names": {"deny": ["total"]}})
+        self.assertEqual(self.result(script=script)[1]["vague_names"]["status"], "fail")
+        script = self.copy_with_config({"vague_names": {"deny": []}})
+        self.write("b.py", "tmp = 1\n")
+        self.assertEqual(self.result(script=script)[1]["vague_names"]["status"], "pass")
+
+
 if __name__ == "__main__":
     unittest.main()
