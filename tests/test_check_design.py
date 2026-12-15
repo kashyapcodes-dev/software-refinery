@@ -155,6 +155,45 @@ class Ignored(CheckCase):
         self.assertPasses(swap(A_BODY, "Finds the `<!--` marker.\n"))
 
 
+class Unfilled(CheckCase):
+    def test_ac7_placeholders_joined_or_punctuated_are_empty(self):
+        for new in ("<what> <why>", "<constraint>.", "- <a>, <b>"):
+            with self.subTest(new=new):
+                self.assertDefects(swap("smallest interface", new), "Design A")
+                self.assertDefects(swap(TAKEN_A, new + "\n"), "Taken from A")
+
+    def test_ac7_thematic_break_is_not_content(self):
+        for rule in ("---", "* * *", "___"):
+            with self.subTest(rule=rule):
+                self.assertDefects(swap(A_BODY, f"\n{rule}\n"), "Design A")
+                self.assertDefects(swap(REJECTED, f"\n{rule}\n"), "Rejected")
+
+    def test_ac6_text_around_placeholders_is_content(self):
+        self.assertPasses(swap(TAKEN_A, "<T> or <U>\n"))
+
+
+class Template(CheckCase):
+    TEXT = (REPO / "skills" / "design-plan" / "templates" / "design.md").read_text(encoding="utf-8")
+
+    def test_ac5_template_has_every_heading(self):
+        headings = [line for line in self.TEXT.splitlines() if line.startswith("#")]
+        for wanted in ("## Approach", "## Components & interfaces", "## Design A", "## Design B",
+                       "## Comparison", "## Synthesis", "### Taken from A", "### Taken from B",
+                       "### Rejected (and why)"):
+            with self.subTest(wanted=wanted):
+                self.assertTrue(any(h.startswith(wanted) for h in headings))
+
+    def test_ac3_template_lists_the_comparison_criteria(self):
+        for criterion in ("interface size", "what each hides", "complexity pushed to callers",
+                          "layering", "error cases", "cost/risk"):
+            with self.subTest(criterion=criterion):
+                self.assertIn(f"| {criterion} |", self.TEXT)
+
+    def test_ac7_unfilled_template_fails_on_every_piece(self):
+        self.assertDefects(self.TEXT, "Design A", "Design A", "Design B", "Design B", "Comparison",
+                           "Taken from A", "Taken from B", "Rejected")
+
+
 class Usage(CheckCase):
     def test_ac6_exit_2_on_bad_usage_or_unreadable_file(self):
         with tempfile.TemporaryDirectory() as tmp:

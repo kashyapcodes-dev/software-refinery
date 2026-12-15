@@ -48,6 +48,7 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D15 | No Kanban. Tracker = GitHub issues, else a local spec file; protocol lives once in `skills/tracker`. |
 | D17 | Rubrics are YAML; the scorer depends on PyYAML (`yaml.safe_load` only). Rubric sha = sha256 of the canonical JSON of the parsed content, so comments and layout don't make a new version. |
 | D18 | One scorer script; `--scorer` picks the rubric, prompt and score names from a table in the script. |
+| D19 | `sr-architect` designs twice: two fresh-context drafts under different constraints, then comparison and synthesis. A stdlib structure check gates plan approval. |
 
 ---
 

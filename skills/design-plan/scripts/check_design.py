@@ -14,6 +14,7 @@ FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 CODE_OR_COMMENT = re.compile(r"(?P<code>(`+).+?\2)|<!--")
 PLACEHOLDER = re.compile(r"<[^<>]*>")
 LIST_MARKER = re.compile(r"^(?:[-*+]|\d+\.)(?:\s+|$)")
+THEMATIC_BREAK = re.compile(r"([-*_])(?:[ \t]*\1){2,}")
 CONSTRAINT = "Constraint:"
 
 
@@ -61,9 +62,16 @@ def section(lines, level, name):
 
 
 def value(text):
-    """`text` without list marker and padding; empty if only a template `<…>` placeholder is left."""
-    text = LIST_MARKER.sub("", text.strip())
-    return "" if PLACEHOLDER.fullmatch(text) else text
+    """`text` without list marker and padding.
+
+    Empty for a thematic break, or if template `<…>` placeholders and punctuation are all there is.
+    """
+    text = text.strip()
+    if THEMATIC_BREAK.fullmatch(text):
+        return ""
+    text = LIST_MARKER.sub("", text)
+    rest, placeholders = PLACEHOLDER.subn("", text)
+    return "" if placeholders and not re.search(r"\w", rest) else text
 
 
 def has_content(lines):
