@@ -92,7 +92,7 @@ class TestEngine(Case):
     def test_ac1_legacy_debt_ignored(self):
         self.write("old.py", "# FIXME old debt\n")
         self.commit("legacy")
-        self.write("new.py", "x = 1\n")
+        self.write("new.py", '"""New."""\n')
         code, out = self.result()
         self.assertEqual(code, 0)
         self.assertEqual(out["workaround_comments"]["status"], "pass")
@@ -195,6 +195,86 @@ class TestDesignTwice(Case):
         self.design(GOOD_DESIGN.read_text())
         _, out = self.result()
         self.assertEqual(out["design_twice_sections"]["status"], "pass")
+
+
+class TestPythonAst(Case):
+    def status(self, cid):
+        code, out = self.result()
+        return out[cid]
+
+    def test_docstring_pass_and_fail(self):
+        self.write("a.py", '"""m."""\n\n\ndef f():\n    """d."""\n\n\nclass C:\n    """c."""\n\n    def m(self):\n        """m."""\n')
+        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        self.write("b.py", "def g():\n    return 1\n")
+        v = self.status("docstring_coverage")
+        self.assertEqual(v["status"], "fail")
+        self.assertEqual(v["evidence"], ["b.py:1"])
+
+    def test_docstring_private_and_dunder_exempt(self):
+        self.write("_p.py", "def _x():\n    return 1\n\n\nclass _K:\n    def m(self):\n        return 1\n")
+        self.write("c.py", '"""m."""\n\n\nclass C:\n    """c."""\n\n    def __repr__(self):\n        return "c"\n')
+        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+
+    def test_docstring_only_added_headers(self):
+        self.write("a.py", '"""m."""\n\n\ndef f():\n    return 1\n')
+        self.commit("legacy")
+        self.write("a.py", '"""m."""\n\n\ndef f():\n    return 2\n')
+        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+
+    def test_delete_only_and_rename(self):
+        self.write("a.py", "def f():\n    return 1\n")
+        self.commit("legacy")
+        (self.root / "a.py").unlink()
+        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        self.write("a.py", '"""m."""\n\n\ndef f():\n    """d."""\n    return 1\n')
+        self.commit("restore")
+        git(self.root, "mv", "a.py", "b.py")
+        out = self.result()[1]
+        for cid in ("docstring_coverage", "pass_through", "interface_ratio"):
+            self.assertEqual(out[cid]["status"], "pass", cid)
+
+    def test_pass_through(self):
+        self.write("a.py", '"""m."""\n\n\ndef f(a, b):\n    """d."""\n    return g(a, b)\n')
+        v = self.status("pass_through")
+        self.assertEqual((v["status"], v["evidence"]), ("fail", ["a.py:4"]))
+
+    def test_pass_through_method_and_pass(self):
+        self.write("a.py", "class C:\n    def f(self, a):\n        return self.x.f(a)\n")
+        self.assertEqual(self.status("pass_through")["status"], "fail")
+        self.write("a.py", "class C:\n    def f(self, a):\n        return self.x.f(a + 1)\n\n"
+                   "    def g(self, a):\n        y = a\n        return h(y)\n\n    def k(self):\n        return h()\n")
+        self.assertEqual(self.status("pass_through")["status"], "pass")
+
+    def test_interface_ratio_warns_never_fails(self):
+        self.write("a.py", '"""m."""\n\n\ndef f(a, b, c, d, e, f):\n    """d."""\n    return 1\n')
+        code, out = self.result()
+        self.assertEqual(out["interface_ratio"]["status"], "warn")
+        self.assertEqual(out["interface_ratio"]["evidence"], ["a.py:4"])
+        self.assertEqual(code, 0)
+
+    def test_interface_ratio_pass_and_config(self):
+        src = '"""m."""\n\n\ndef f(a, b):\n    """d."""\n    return 1\n'
+        self.write("a.py", src)
+        self.assertEqual(self.status("interface_ratio")["status"], "pass")
+        cfg = json.loads((DIR / "checks.config.json").read_text())
+        cfg["interface_ratio"]["max_params"] = 1
+        self.assertEqual(self.result(script=self.copy_with_config(cfg))[1]["interface_ratio"]["status"], "warn")
+
+    def test_interface_ratio_too_wide(self):
+        body = "".join(f"def f{i}():\n    \"\"\"d.\"\"\"\n    a = 1\n    b = 2\n    return a + b\n\n\n" for i in range(8))
+        self.write("a.py", '"""m."""\n\n\n' + body)
+        self.assertEqual(self.status("interface_ratio")["status"], "warn")
+
+    def test_typescript_is_na(self):
+        self.write("a.ts", "export function f(a: number) { return a }\n")
+        out = self.result()[1]
+        for cid in ("docstring_coverage", "pass_through", "interface_ratio"):
+            self.assertEqual(out[cid]["status"], "na", cid)
+            self.assertTrue(out[cid]["reason"])
+
+    def test_syntax_error_skipped(self):
+        self.write("a.py", "def (:\n")
+        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
 
 
 if __name__ == "__main__":
