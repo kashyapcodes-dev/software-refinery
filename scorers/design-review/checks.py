@@ -23,6 +23,10 @@ MAX_EVIDENCE = 50
 WARN_ONLY = {"interface_ratio", "new_exceptions"}  # reviewer decides; never fail
 CODE_SUFFIXES = {".py", ".ts", ".tsx", ".mts", ".cts"}
 URL = re.compile(r"https?://\S")
+# Raising or defining exceptions on added lines; the reviewer decides if each is justified.
+NEW_EXCEPTION_PY = re.compile(r"^\s*raise\b|^\s*class\s+\w+\([^)]*(?:Exception|Error)\b")
+NEW_EXCEPTION_TS = re.compile(r"\bthrow\b|\bclass\s+\w+\s+extends\s+\w*(?:Error|Exception)\b")
+TS_DECL = re.compile(r"\b(?:const|let|var|function|class|interface|enum|type)\s+([A-Za-z_$][\w$]*)")
 DEFAULTS = {
     "interface_ratio": {"max_params": 5, "max_public": 7, "min_impl_lines_per_symbol": 3},
     "vague_names": {"deny": ["data", "info", "helper", "manager", "util", "utils", "handler",
@@ -236,6 +240,45 @@ def design_twice_sections(ctx):
     return "na", [], f"check_design.py exit {r.returncode}: {r.stderr.strip()}"
 
 
+def new_exceptions(ctx):
+    """Flag added `raise`/`throw` statements and exception classes (py + ts); engine caps fail to warn."""
+    hits = [f"{p}:{n}" for p, n, text in ctx.code_lines()
+            if (NEW_EXCEPTION_PY if p.endswith(".py") else NEW_EXCEPTION_TS).search(text)]
+    return ("fail" if hits else "pass"), hits, None
+
+
+def _py_bound_names(source):
+    """(line, name) for each name Python source binds: assignments, defs, classes, params, import aliases."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node.lineno, node.name
+        elif isinstance(node, ast.arg):
+            yield node.lineno, node.arg
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            yield node.lineno, node.id
+        elif isinstance(node, ast.alias) and node.asname:
+            yield node.lineno, node.asname
+
+
+def vague_names(ctx):
+    """Fail when an added line binds a name from the configured deny-list (case-insensitive)."""
+    deny = {w.lower() for w in ctx.config["vague_names"]["deny"]}
+    hits = []
+    for path, lines in ctx.added.items():
+        suffix = Path(path).suffix
+        if suffix == ".py":
+            added = {n for n, _ in lines}
+            try:
+                names = list(_py_bound_names((ctx.root / path).read_text()))
+            except (OSError, SyntaxError, ValueError):
+                continue  # unreadable or unparsable: nothing reliable to report
+            hits += [f"{path}:{n}" for n, name in names if n in added and name.lower() in deny]
+        elif suffix in CODE_SUFFIXES:
+            hits += [f"{path}:{n}" for n, text in lines
+                     for m in TS_DECL.finditer(text) if m[1].lower() in deny]
+    return ("fail" if hits else "pass"), hits, None
+
+
 def no_builtin(reason):
     """A check with no built-in yet: always `na` with `reason`."""
     return lambda ctx: ("na", [], reason)
@@ -248,8 +291,8 @@ CHECKS = {
     "layer_contracts": no_builtin("no built-in; needs project ruff/eslint"),
     "pass_through": python_check(pass_through_findings),
     "interface_ratio": python_check(interface_ratio_findings),
-    "new_exceptions": no_builtin("no built-in yet (T3)"),
-    "vague_names": no_builtin("no built-in yet (T3)"),
+    "new_exceptions": new_exceptions,
+    "vague_names": vague_names,
     "design_twice_sections": design_twice_sections,
 }
 
