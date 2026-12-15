@@ -9,6 +9,7 @@ Exit 0: no check failed (warn never fails). Exit 1: a check failed. Exit 2: bad 
 Thresholds and word lists come from checks.config.json beside this file (missing keys use defaults).
 """
 import argparse
+import ast
 import json
 import re
 import subprocess
@@ -87,6 +88,130 @@ class Context:
                     yield path, n, text
 
 
+TS_SUFFIXES = CODE_SUFFIXES - {".py"}
+FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def python_files(ctx):
+    """Yield (path, parsed tree, set of added line numbers) per changed, parseable .py file.
+
+    Reads the working tree (what `git diff REF` compares); deleted or unparseable files are skipped.
+    """
+    for path, lines in ctx.added.items():
+        if Path(path).suffix != ".py":
+            continue
+        try:
+            tree = ast.parse((ctx.root / path).read_text())
+        except (OSError, SyntaxError, ValueError):
+            continue
+        yield path, tree, {n for n, _ in lines}
+
+
+def python_check(find):
+    """Lift `find(path, tree, added) -> [line_no]` to a check over every changed Python file.
+
+    Pass when nothing is found; `na` when only TypeScript changed (no built-in for it).
+    """
+    def check(ctx):
+        hits = [f"{path}:{n}" for path, tree, added in python_files(ctx) for n in find(path, tree, added, ctx)]
+        if hits:
+            return "fail", hits, None
+        if not any(Path(p).suffix == ".py" for p in ctx.added) and any(Path(p).suffix in TS_SUFFIXES for p in ctx.added):
+            return "na", [], "no built-in for TypeScript; needs project eslint"
+        return "pass", [], None
+    return check
+
+
+def is_public(name):
+    """Leading-underscore names are private."""
+    return not name.startswith("_")
+
+
+def public_defs(tree):
+    """(node, qualified-public) for defs/classes reachable only through public names."""
+    stack = [(tree, True)]
+    while stack:
+        parent, ok = stack.pop()
+        for node in ast.iter_child_nodes(parent):
+            if isinstance(node, FUNCS + (ast.ClassDef,)):
+                pub = ok and is_public(node.name)
+                if pub:
+                    yield node
+                # defs nested in functions are not interface
+                if isinstance(node, ast.ClassDef):
+                    stack.append((node, pub))
+
+
+def header_lines(node):
+    """Line range of a def/class signature, decorators included, excluding its body."""
+    first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+    return range(first, max(node.lineno, node.body[0].lineno - 1) + 1)
+
+
+def docstring_findings(path, tree, added, ctx):
+    """Public module (when its first line is added), class and def (header added) lacking a docstring."""
+    if 1 in added and ast.get_docstring(tree) is None and tree.body and not Path(path).name.startswith("_"):
+        yield 1
+    for node in public_defs(tree):
+        if node.name.startswith("__") or ast.get_docstring(node) is not None:
+            continue
+        if added.intersection(header_lines(node)):
+            yield node.lineno
+
+
+def forwarded_call(node):
+    """The call a def merely forwards to (same params, same order), else None."""
+    body = [s for s in node.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+    if len(body) != 1 or not isinstance(body[0], (ast.Return, ast.Expr)):
+        return None
+    call = body[0].value
+    if isinstance(call, ast.Await):
+        call = call.value
+    if not isinstance(call, ast.Call):
+        return None
+    a = node.args
+    params = [x.arg for x in a.posonlyargs + a.args if x.arg not in ("self", "cls")]
+    params += [x.arg for x in a.kwonlyargs]
+    passed = [x.value.id if isinstance(x, ast.Starred) and isinstance(x.value, ast.Name) else
+              x.id if isinstance(x, ast.Name) else None for x in call.args]
+    passed += [k.value.id if isinstance(k.value, ast.Name) else None for k in call.keywords]
+    if a.vararg:
+        params.append(a.vararg.arg)
+    if a.kwarg:
+        params.append(a.kwarg.arg)
+    return call if params and sorted(map(str, passed)) == sorted(params) else None
+
+
+def pass_through_findings(path, tree, added, ctx):
+    """Added defs whose whole body is one call forwarding their own parameters."""
+    for node in ast.walk(tree):
+        if isinstance(node, FUNCS) and added.intersection(range(node.lineno, node.end_lineno + 1)):
+            if not any(isinstance(d, ast.Name) and d.id in ("overload", "abstractmethod") for d in node.decorator_list) \
+                    and forwarded_call(node):
+                yield node.lineno
+
+
+def interface_ratio_findings(path, tree, added, ctx):
+    """Too many params on a public def; too wide or too thin a public module/class interface."""
+    cfg = ctx.config["interface_ratio"]
+    for node in public_defs(tree):
+        if isinstance(node, FUNCS) and added.intersection(header_lines(node)):
+            a = node.args
+            n = len([x for x in a.posonlyargs + a.args + a.kwonlyargs if x.arg not in ("self", "cls")])
+            if n > cfg["max_params"]:
+                yield node.lineno
+    for scope in [tree] + [n for n in public_defs(tree) if isinstance(n, ast.ClassDef)]:
+        subs = [n for n in ast.iter_child_nodes(scope)
+                if isinstance(n, FUNCS + (ast.ClassDef,)) and is_public(n.name)]
+        if not subs:
+            continue
+        lines = sum(n.end_lineno - n.lineno + 1 for n in subs)
+        wide = len(subs) > cfg["max_public"]
+        thin = len(subs) >= 2 and lines / len(subs) < cfg["min_impl_lines_per_symbol"]
+        if (wide or thin) and any(added.intersection(range(n.lineno, n.end_lineno + 1)) for n in subs):
+            yield getattr(scope, "lineno", 1)
+
+
 def workaround_comments(ctx):
     """Fail on workaround words in added lines unless an issue URL is on the same line."""
     words = ctx.config["workaround_comments"]["words"]
@@ -117,12 +242,12 @@ def no_builtin(reason):
 
 
 CHECKS = {
-    "docstring_coverage": no_builtin("no built-in yet (T2)"),
+    "docstring_coverage": python_check(docstring_findings),
     "workaround_comments": workaround_comments,
     "commented_out_code": no_builtin("no built-in; needs project ruff/eslint"),
     "layer_contracts": no_builtin("no built-in; needs project ruff/eslint"),
-    "pass_through": no_builtin("no built-in yet (T2)"),
-    "interface_ratio": no_builtin("no built-in yet (T2)"),
+    "pass_through": python_check(pass_through_findings),
+    "interface_ratio": python_check(interface_ratio_findings),
     "new_exceptions": no_builtin("no built-in yet (T3)"),
     "vague_names": no_builtin("no built-in yet (T3)"),
     "design_twice_sections": design_twice_sections,
