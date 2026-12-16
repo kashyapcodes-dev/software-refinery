@@ -1,7 +1,7 @@
 ---
 name: review-task
 description: sr-reviewer skill. Reviews a task branch cold against its ACs, tests, security, scope and clarity; on approval rebases, re-runs all checks and lands it on main as one squash commit with the task's commit message (no push); otherwise requests changes with file:line findings.
-version: 0.3.0
+version: 0.4.0
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
@@ -9,13 +9,17 @@ metadata:
 
 # Code review and landing
 
-Review in the coder's worktree (if gone, `sr worktree create <id>` reattaches the branch; see
-`tracker`). Verdict and diff files go in `.refinery/<key>/`. In the main checkout, only land.
+Review in the coder's worktree (if gone, `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id>`
+reattaches the branch; see `tracker`). Verdict and diff files go in `REPO/.refinery/<key>/`. In the
+main checkout, only land. State read-only git as `git -C <path> ...`, one command per call.
 
-1. Read the task block (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
+1. `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task show <id>` (`tracker: local`: the spec file). Read the
+   block (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
    last note (branch, worktree, sha). Judge the diff, not their reasoning.
-2. `git -C REPO diff main...<branch>`. In the coder's worktree, run every `done_when` command
-   and every check that exists on main yourself. A red check means changes requested.
+2. `git -C <REPO> diff main...<branch>`. Run the checks yourself:
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> check <id>` (maximum tool timeout; `tracker: local`: run
+   every `done_when` command and every check on main in the coder's worktree). A red check means
+   changes requested.
 3. **Check, in this order:**
    1. Correctness: does each covered AC actually hold? Try one edge case per AC.
    2. Tests: do they check behaviour, would they fail if the code were wrong, and are they
@@ -27,7 +31,7 @@ Review in the coder's worktree (if gone, `sr worktree create <id>` reattaches th
    6. Design (advisory). Read `~/.software-refinery/context/design-principles.md`. In the coder's
       worktree, with `S=~/.software-refinery/scorers/refinery-verifier/refinery_verify.py`:
       - `python3 $S --scorer design-review rubric`; grade the diff; write the verdict JSON to a file in `.refinery/<key>/`.
-      - `git diff main...<branch>` to a file there too, then `python3 $S --scorer design-review score
+      - `git -C <worktree> diff main...<branch>` to a file there too, then `python3 $S --scorer design-review score
         --verdict <file> --diff-file <diff> --dataset refinery-design-cases --task-id <id>
         --harness <claude-code|hermes> --verifier-model <your model>`.
       - If a check script wrote a results file, add `--results <file>` to both `rubric` and `score`.
@@ -40,19 +44,30 @@ Review in the coder's worktree (if gone, `sr worktree create <id>` reattaches th
 4. **Findings** go in a note as `S<n> · blocker|major|minor · file:line · issue · why`.
    Ten at most. Point a direction; don't rewrite.
 5. **Decision.** A covered AC that fails in any case you tried is at least major, however
-   small its impact. Any blocker or major → request changes. Otherwise **land it**, holding the
-   landing lock so two reviewers never land at once: `mkdir REPO/.refinery/sr-land.lock` (if it
-   already exists, wait 60 s and retry, up to 30 min, then block). Release it with `rmdir`
-   when you're done, on success **or** failure. If REPO's own checkout has uncommitted
-   changes (Human's), don't touch them: block with "Awaiting Human: main checkout is dirty".
+   small its impact. Any blocker or major → request changes. Otherwise **land it**:
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>` (maximum tool timeout). One command locks,
+   squashes onto main with the task's commit message, `Task:` and `Covers:` lines, checks that
+   commit, fast-forwards main, removes the worktree and branch, sets `done` and notes the sha.
+   It never pushes. On refusal:
+   - Conflict or red check → request changes ("rebase on main" for a conflict); main is unchanged.
+   - Main checkout dirty (Human's; don't touch) → block "Awaiting Human: main checkout is dirty".
+   - "landed <sha>, ... not done", main moved, another landing, or killed by timeout → rerun it.
+   - Worktree detached → run the `checkout -f` it prints, then rerun.
+
+   `tracker: local` only, by hand: take the lock `mkdir REPO/.refinery/sr-land.lock` (exists →
+   wait 60 s and retry, up to 30 min, then block; `rmdir` it on success **or** failure). Dirty main
+   checkout → block as above. Then, one command per call:
    ```
-   cd <worktree> && git rebase main            # conflict → request changes "rebase on main"
-   <re-run all checks on the rebased branch>  # red → request changes
-   cd REPO && git checkout main && git merge --squash <branch>
-   git commit -m "<task commit message>" -m "Task: <task id>" -m "Covers: <AC ids>"
+   git -C <worktree> rebase main               # conflict → request changes "rebase on main"
+   <re-run all checks on the rebased branch>   # red → request changes
+   git -C <REPO> checkout main
+   git -C <REPO> merge --squash <branch>
+   git -C <REPO> commit -m "<task commit message>" -m "Task: <task id>" -m "Covers: <AC ids>"
    ```
-   Then run the full checks on main. If anything is red, `git revert --no-edit HEAD`,
-   note why, and request changes. **Never push.** Only once those checks are green, run
-   `cd REPO && python3 ~/.software-refinery/scripts/sr worktree remove <id>` (`sr worktree remove`: drops
-   the worktree and its branch). If it refuses, keep both and put its reason in the note.
-6. Note "landed <short sha> on main" (minor findings as follow-ups), set the task block's `state: done`, end `DONE`. Requesting changes: state changes, end `CHANGES`.
+   Run the full checks on main. Red → `git -C <REPO> revert --no-edit HEAD`, note why, request
+   changes. **Never push.** Green → `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove <id>`
+   (`sr worktree remove`). If it refuses, keep both and put its reason in the note.
+6. Put minor findings as follow-ups in a note:
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> sr-reviewer "<note>"`. Landed: end `DONE`
+   (`tracker: local`: also note "landed <short sha> on main" and set `state: done`).
+   Requesting changes: `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> changes`, end `CHANGES`.

@@ -1,7 +1,7 @@
 ---
 name: close-milestone
 description: Use when QA passed. Closes a milestone via PR, Gate 3, tag.
-version: 0.3.0
+version: 0.3.1
 metadata:
   hermes:
     tags: [sdlc, release, devlog, trunk-based]
@@ -31,10 +31,11 @@ recovery in step 5). QA and release files live in the spec's `.refinery/<key>/`.
    `gh pr create --base main --head sr/close-<milestone> --title "docs(<milestone>): close <milestone>"` with
    release notes as body. Never push to `main`. Note a summary and the PR URL, then block
    "Awaiting Human: approve closing <milestone> (PR <url>)". Stop.
-5. After APPROVED: `gh pr merge <pr> --merge` (merge commit, so task commits stay in history; no squash of the
-   milestone). `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
-   main. Tag the merge commit `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
-   If the PRs were squash-merged (by Human or `gh`), local main diverges from origin/main with identical
+5. After APPROVED, pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
+   '[.allow_merge_commit,.allow_rebase_merge,.allow_squash_merge]'`; `gh pr merge <pr>` with the first
+   allowed of `--merge`, `--rebase` (both keep task commits), `--squash`. `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
+   main. Tag the merged `origin/main` `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
+   If the PR was rebase- or squash-merged, local main diverges from origin/main with identical
    content: confirm `git diff main origin/main` is empty, tag a backup, then `git reset --mixed origin/main`
    (keeps uncommitted edits in the checkout) instead of `--ff-only`. Tag `origin/main`, not stale local main.
    Stacked PRs must be merged bottom-up (retarget each next PR to main first); merging top-down folds the

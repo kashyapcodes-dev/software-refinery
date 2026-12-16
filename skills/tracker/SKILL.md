@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.2.0
+version: 0.3.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -27,14 +27,36 @@ the spec issue: post the spec as a comment on it (first line `<!-- sr:spec -->`)
 For any spec, issue or feature, create or reuse a worktree before writing anything, including
 outside the refinery loop and including skill edits:
 ```
-cd REPO && python3 ~/.software-refinery/scripts/sr worktree create <id> [start=main]   # prints the path
-cd REPO && python3 ~/.software-refinery/scripts/sr worktree remove <id>                # once merged
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id> [start=main]   # sr worktree create: prints the path
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove <id>                # sr worktree remove, once merged
 ```
 It gives `<REPO>-wt/<id>` on branch `sr/<id>`. `remove` keeps a worktree with uncommitted or
 unmerged work and says why: report that, never force-delete. If the script is not installed, use
 `git worktree add` / `git worktree remove` with the same path and branch, without `--force`.
 Ids are spec-qualified: `<key>-spec`, `<key>-T<n>`, `<key>-B<n>`, `close-<milestone>` (milestone
 name starting with the key). The main checkout changes only by review landing and release.
+
+## The `sr` command
+Type it in full: your real home for `/Users/<you>`, the repo for `<REPO>`; no `~`, no `cd &&`
+(anything else misses Human's allow rule). State read-only git as `git -C <path> ...`, one command per call.
+
+Github trackers only; `<id>` is `<key>-T<n>` or `<key>-B<n>`:
+```
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task show <id>                     # block, its notes, covered ACs
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> <state>
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> <worker> "<note>"   # adds the `<id> · <worker> · ` prefix
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> check <id>                         # done_when + .sr-checks, in the task worktree
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>                          # sr-reviewer only
+```
+Run `check` and `land` with the maximum tool timeout; a killed run is safe to rerun. If `sr`
+refuses, act on its reason; don't redo the step by hand. In `tracker: local` projects `task`,
+`check` and `land` don't apply: edit the spec file and follow the skills' manual steps
+(`worktree` still works).
+
+Never hand-edit an existing block in the Tasks comment: set state with `sr`. Adding a new
+`### ` block (architect, QA) is the only hand edit, and it makes the owner the last editor,
+which re-trusts anyone else's changes: first check the comment's `editor` is null or the owner,
+else block.
 
 ## Per-spec files
 `<key>` = the source issue number; a slug if local or there is no issue yet (keep that folder).

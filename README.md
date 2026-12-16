@@ -27,6 +27,19 @@ Scorers: `refinery-verifier`, `design-review` (advisory), both run by `scorers/r
 
 Work is tracked in GitHub issues, or in `.refinery/spec.md` when unavailable (`tracker` skill).
 
+### Allow rule for `sr`
+
+`sr` reads tasks, sets state, adds notes, runs checks and lands (GitHub trackers only). For unattended workers, Human adds this single rule to their own settings (`<you>` = your user name):
+
+```
+Bash(python3 /Users/<you>/.software-refinery/scripts/sr:*)
+```
+
+- Covers only the main-install copy at that path, never a task worktree's `scripts/sr`.
+- Stop workers editing that copy with Edit deny rules on the path and on its link target (this clone): `Edit(//Users/<you>/.software-refinery/scripts/sr)` and `Edit(//<clone>/scripts/sr)`. This does not stop shell writes; review is the guard. Landing a change to `sr` changes the allowed script.
+- Risk: the rule allows whatever the owner's `done_when`, `.sr-checks` and branch tests execute, in any `-C` repo.
+- `.sr-checks`: tracked file on main, one check command per line (`#` comments). A task branch can add lines, not remove them. Without it (and none added by the branch), `check` and `land` refuse.
+
 Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.
 Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, shared by all skills.
 
