@@ -22,6 +22,10 @@ _Avoid:_ verifier (that's a worker that runs a scorer).
 
 **Tracker** — where a project's spec, tasks and approvals live: GitHub issues, else a local spec file.
 
+**Milestone** — the tasks of one spec, released together.
+
+**Milestone branch** — `sr/<key>`: collects a milestone's tasks; reviewed and tested as a whole, then merged to `main` at Gate 3.
+
 **Gate** — a point where work pauses for human approval before moving on.
 
 **Context** — always-on rules loaded into every session of a runtime, regardless of task.

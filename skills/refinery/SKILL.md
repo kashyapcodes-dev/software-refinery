@@ -1,6 +1,6 @@
 ---
 name: refinery
-description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build ⇄ review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
+description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build → review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
 version: 0.4.0
 metadata:
   hermes:
@@ -26,7 +26,7 @@ One worker run per step, prompt = REPO, spec key, task id, what to do.
 - Missing Python deps (e.g. yaml for existing tests): install into `<REPO>/.refinery/venv` with `uv pip install --python .refinery/venv/bin/python <pkg>` and launch the worker with `PATH=<REPO>/.refinery/venv/bin:$PATH`. Don't ask Human; the venv is git-excluded.
 - A worker's `BLOCKED` for a tooling/permission reason is yours to fix and re-dispatch (it picks up from the tracker note); only gates ("Awaiting Human") wait on Human.
 Read the last line of the reply, check it against the tracker, dispatch the next step.
-**Auto-advance:** never ask Human "want me to start X?". When a gate clears (Human's APPROVED), dispatch the next worker in the same turn: Gate 1 → sr-architect (`design-plan`); Gate 2 → ready tasks to sr-coder; all tasks done → sr-reviewer (one review of the milestone; again whenever `sr/<key>` has moved past `reviewed:` in `.refinery/<key>/review.md`; bug tasks go to sr-coder); review passed → sr-qa; QA green → sr-release. Stop only at an open gate ("Awaiting Human"), a real blocker, or when nothing is ready. Same applies to any worker (e.g. sr-pm after approval) finishing its step: hand off, don't ask. Run
+**Auto-advance:** never ask Human "want me to start X?". When a gate clears (Human's APPROVED), dispatch the next worker in the same turn: Gate 1 → sr-architect (`design-plan`); Gate 2 → ready tasks to sr-coder; all tasks done → sr-reviewer (one review of the milestone; again whenever `sr/<key>` has moved past `reviewed:` in `.refinery/<key>/review.md`; bug tasks go to sr-coder); review passed → sr-qa; QA green → sr-release. If sr-release synced `main` into `sr/<key>` or added `B<n>` tasks, go round again: sr-coder (bugs), sr-reviewer, sr-qa, sr-release. Stop only at an open gate ("Awaiting Human"), a real blocker, or when nothing is ready. Same applies to any worker (e.g. sr-pm after approval) finishing its step: hand off, don't ask. Run
 ready tasks in parallel only if independent.
 
 ### Parallel waves and merging
