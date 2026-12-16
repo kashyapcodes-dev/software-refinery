@@ -1,7 +1,7 @@
 ---
 name: close-milestone
 description: Use when QA passed. Closes a milestone via PR, Gate 3, tag.
-version: 0.4.0
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, release, devlog, trunk-based]
@@ -14,7 +14,7 @@ step 5). QA and release files live in the spec's `.refinery/<key>/`. No `sr/<key
 began on main: block "Awaiting Human: <key> began on main; finish it the old way".
 
 A rerun whose close PR is MERGED (`gh pr view sr/close-<milestone> --json state`) skips the sync and
-steps 1-4: go to step 5 and do only what follows the merge.
+steps 1-4: go to step 5 and do only what follows the merge. A stack reruns per Stacked PRs.
 
 ## Sync with main
 The branch going to Gate 3 must include the current `main`, with checks, review and QA passed on
@@ -33,13 +33,13 @@ that result. Run `git -C <REPO> fetch origin`, then
 ## Steps
 1. Sync with main (above). Then read the latest QA file (`.refinery/<key>/qa.md`). It must be a pass
    at `sr/<key>`'s current sha (anything newer needs a retest). If it isn't, block "QA not current" and stop.
-2. Is a PR already open? `git fetch origin`. Human's word counts only if it is newer than the last "Awaiting Human" note
+2. Is a PR already open? `git fetch origin`. (A stack: judge it by Stacked PRs' Gate.) Human's word counts only if it is newer than the last "Awaiting Human" note
    and the PR head is current: `git -C <REPO> merge-base --is-ancestor sr/<key> origin/sr/close-<milestone>`
    and `git -C <REPO> merge-base --is-ancestor main origin/sr/close-<milestone>` both exit 0.
    Current and `APPROVED` → step 5. Current and `CHANGES:` → devlog, spec status, CHANGELOG and release
    notes are edited on the close branch, go to step 4. Any code or behaviour change is never on the close
    branch: make it a `B<n>` task merged into `sr/<key>` (see `tracker`), note it and end `DONE`; review, QA
-   and release run again. No PR, or a stale head (approval void) → step 3, then step 4 blocks again.
+   and release run again. Current and neither → stay blocked, change nothing. No PR, or a stale head (approval void) → step 3, then step 4 blocks again.
 3. `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create close-<milestone> sr/<key>`
    (branch `sr/close-<milestone>` from `sr/<key>`; milestone name starts with the spec key). If the
    branch already existed (a sync since the PR), `git -C <path> merge sr/<key>` there. In that worktree:
@@ -52,26 +52,88 @@ that result. Run `git -C <REPO> fetch origin`, then
      REPO's `.refinery/<key>/release.md` (uncommitted): what landed (commit list), ACs, and
      what wasn't verifiable locally.
    - Run all checks.
-4. **Open the PR.** Branch `sr/close-<milestone>` must contain `sr/<key>` and `main` plus the
-   close commit (a PR already open: just push). `git push -u origin sr/close-<milestone>` (the only branch release pushes), then
+4. **Open the PR** (large with two or more groups: push as here, then Stacked PRs). Branch `sr/close-<milestone>` must contain `sr/<key>` and `main` plus the
+   close commit (a PR already open: just push). `git push -u origin sr/close-<milestone>`, then
    `gh pr create --base main --head sr/close-<milestone> --title "docs(<milestone>): close <milestone>"` with
    release notes as body. Never push to `main`. Note a summary and the PR URL, then block
    "Awaiting Human: approve closing <milestone> (PR <url>)". Stop.
-5. After APPROVED, sync with main again; if it moved, the approval is void: sync and end
-   `DONE` (step 2 sees the stale head on the next run). Else pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
+5. A stack merges by Stacked PRs' Merge, then does what follows the merge here. After APPROVED, sync with main again; if it moved, the approval is void: sync and end
+   `DONE` (step 2 sees the stale head on the next run). Else, if `gh pr view <pr> --json baseRefName` shows the base is not `main` → block. Pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
    '[.allow_merge_commit,.allow_rebase_merge,.allow_squash_merge]'`; `gh pr merge <pr>` with the first
    allowed of `--merge`, `--rebase` (both keep task commits), `--squash`; with a sync merge on the branch
-   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`. `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
+   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`; no allowed method fits → block "Awaiting Human: allow squash or merge commits
+   (PR <url>)". `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
    main. Tag the merged `origin/main` `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
    If `--ff-only` refuses (local main had commits of its own and the PR was rebase- or squash-merged):
    confirm `git diff main origin/main` is empty, tag a backup, then `git reset --mixed origin/main`
    (keeps uncommitted edits in the checkout) instead of `--ff-only`. Tag `origin/main`, not stale local main.
-   Stacked PRs must be merged bottom-up (retarget each next PR to main first); merging top-down folds the
-   upper PRs into the lower branches.
    Done only when `git rev-parse main origin/main` match and the PR state is MERGED; else block with the
    cause. Github tracker: close the spec issue with `gh issue close <n> --comment "Closed in <milestone>
    (<main sha>), merged via PR #<pr>."`, verify with `gh issue view <n> --json state`. Then
    `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove close-<milestone>`, then the same
    for `<key>`; if it refuses, report why. Remote writes release
-   may do: its release branch, the PR and its merge, the tag, spec-issue comments/close. End `DONE`.
+   may do: its release and stack branches (and deleting them), the PRs, their base and merge, the tag,
+   spec-issue comments/table/close. End `DONE`.
    Never add tasks under a closed <key> (they would target `main` unreviewed): later bugs get a new spec.
+
+## Stacked PRs
+- **Large:** more than 400 lines added plus deleted against `main`
+  (`git -C <path> diff --shortstat origin/main...sr/close-<milestone>`).
+- **Group:** consecutive milestone commits (`log --first-parent`) that depend on each other, ship together
+  or touch the same system. The close commit goes in the last group. Never split a commit or reorder.
+- **Door:** one-way = costly to undo once built on (output or CLI schemas, config or data formats,
+  persisted state, new dependencies, external APIs, process rules others follow); two-way = revertable
+  without fallout (internals, tests, docs, refactors). Unsure = one-way.
+
+Stack only when large, there are at least two groups and the repo allows squash or merge commits (step 5's
+query; upper branches carry merge commits, so rebase alone cannot merge them). Otherwise: one PR, as in step 4.
+
+### Split and restack
+One PR per group, in commit order, branch `sr/close-<milestone>-<n>-<slug>`; the first is based on `main`,
+each other on the branch below. A group's cut is its last commit; the last cut is the close branch tip.
+Restack bottom-up in one detached worktree (`git -C <REPO> worktree add --detach <REPO>-wt/stack-<milestone>
+<cut>`, then `git checkout --detach <cut>` for the next). The cut is the branch's remote head once it
+exists. At each: `git merge origin/main`, then merge the head below (top only: then
+`git merge origin/sr/close-<milestone>`, so close-branch doc edits and synced `sr/<key>` commits are in it),
+then `git push origin HEAD:refs/heads/<branch>` (fast-forward; never force). Push the top also to
+`sr/close-<milestone>` and `git merge --ff-only` that in the close worktree. So every head holds `main` and
+the head below. Require `git diff --quiet <top head> origin/sr/close-<milestone>`. Conflict while creating:
+move the cut (join the groups). Conflict later: block.
+
+`gh pr create --base <branch below or main> --head <branch> --title <title> --body <body>` each. Body starts with `Door: one-way` or
+`Door: two-way` plus one line why, then what it covers, then `Depends on: #<pr>|none`. Put a table
+`PR | group | door | depends on` on the spec issue.
+
+### Gate
+Ask once: one "Awaiting Human" note listing every PR with its head sha (merged ones marked), plus the `main`
+sha. **Expected main** = the approved head of the last PR merged since that note (open in it, MERGED now);
+none → the noted `main` sha. The approval is current only if each unmerged head has the approved tree,
+`sr/<key>` is in the top head, and `git diff --quiet origin/main <expected main>`. Anything else (a changed
+branch, outside work on `main`): approval is void; restack, ask again. Nothing merged yet: Sync with main
+first; after a partial merge the restack brings `main` in: run all checks at the top head, red → block
+"Awaiting Human". No new word since the note: stay blocked, change nothing.
+
+Restack after a partial merge: at each unmerged branch, first require
+`git diff --quiet <mergeCommit> <its approved head>` for the last merged PR (else block), then immediately
+`git merge -s ours <mergeCommit>`, then restack as above.
+
+### Merge
+After APPROVED, lowest unmerged first. For each PR:
+1. Not the bottom one: `git fetch origin`, require `git diff --quiet origin/main <expected main>`
+   (else block). Then immediately, at this head in the stack worktree, `git merge -s ours origin/main` and
+   push `HEAD:<branch>` (tree unchanged; the PR shows only its group).
+2. `gh pr edit <pr> --base main`, re-read with `gh pr view <pr> --json baseRefName`; base is not `main` →
+   do not merge; block.
+3. `gh pr merge <pr> --match-head-commit <sha>` with an allowed method (the `allow_merge_commit` query in
+   step 5): `--rebase`, else `--squash`, else `--merge`; a branch with a merge commit is never rebased.
+   None fits → block "Awaiting Human".
+
+### Rerun and finish
+A rerun first runs `gh pr list --state all --json number,headRefName,state,headRefOid,mergeCommit --limit 200`
+and keeps heads starting `sr/close-<milestone>-<n>-` (`<n>` a number). Any stack PR MERGED: skip the sync and steps 1-4 (the Gate alone decides),
+continue from the lowest unmerged; a code change request then blocks.
+
+No tag, issue close or worktree removal until every stack PR is MERGED. Then: `main` == `origin/main` and
+`git diff --quiet origin/main <approved top head>` (else block); tag, close the issue (name every PR);
+`git push origin --delete <branch>` for each stack branch and `sr/close-<milestone>` (already gone is fine);
+`sr worktree remove` as in step 5, and `git -C <REPO> worktree remove <REPO>-wt/stack-<milestone>`.
