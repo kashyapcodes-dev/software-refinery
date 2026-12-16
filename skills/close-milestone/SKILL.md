@@ -1,6 +1,6 @@
 ---
 name: close-milestone
-description: sr-release skill. Closes a milestone after QA passes - writes the devlog from task notes (mistakes included), updates the spec status, blocks for Human's approval (Gate 3), then publishes through a PR: pushes only the release branch, merges the PR into main, tags. Never pushes to main directly; never deploys.
+description: Use when QA passed. Closes a milestone via PR, Gate 3, tag.
 version: 0.2.0
 metadata:
   hermes:
@@ -30,6 +30,11 @@ metadata:
 5. After APPROVED: `gh pr merge <pr> --merge` (merge commit, so task commits stay in history; no squash of the
    milestone). `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
    main. Tag the merge commit `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
+   If the PRs were squash-merged (by Human or `gh`), local main diverges from origin/main with identical
+   content: confirm `git diff main origin/main` is empty, tag a backup, then `git reset --mixed origin/main`
+   (keeps uncommitted edits in the checkout) instead of `--ff-only`. Tag `origin/main`, not stale local main.
+   Stacked PRs must be merged bottom-up (retarget each next PR to main first); merging top-down folds the
+   upper PRs into the lower branches.
    Done only when `git rev-parse main origin/main` match and the PR state is MERGED; else block with the
    cause. Github tracker: close the spec issue with `gh issue close <n> --comment "Closed in <milestone>
    (<main sha>), merged via PR #<pr>."`, verify with `gh issue view <n> --json state`. Remote writes release
