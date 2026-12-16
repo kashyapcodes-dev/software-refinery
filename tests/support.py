@@ -1,7 +1,9 @@
 """Run the scorer as a subprocess against a local Langfuse stand-in. Never the real one."""
-import json, os, shutil, subprocess, sys, tempfile, threading, unittest, urllib.parse
+import json, os, shutil, subprocess, sys, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 SCORERS = REPO / "scorers"
@@ -59,17 +61,17 @@ def clean_env(**extra):
             "PYTHONDONTWRITEBYTECODE": "1", **extra}
 
 
-class ScorerCase(unittest.TestCase):
+class ScorerCase:
     """Each test gets a private copy of scorers/ (safe to edit) and its own stand-in."""
 
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+    @pytest.fixture(autouse=True)
+    def scorer_copy(self, tmp_path):
+        self.tmp = tmp_path
         shutil.copytree(SCORERS, self.tmp / "scorers")
         self.langfuse = Standin()
-        self.addCleanup(self.langfuse.server_close)
-        self.addCleanup(self.langfuse.shutdown)
+        yield
+        self.langfuse.shutdown()
+        self.langfuse.server_close()
 
     def run_scorer(self, *args, python_flags=(), stdin=None, env=None):
         env = clean_env(**(env or {}), LANGFUSE_PUBLIC_KEY="pk-fake", LANGFUSE_SECRET_KEY="sk-fake",

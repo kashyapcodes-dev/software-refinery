@@ -1,4 +1,4 @@
-import json, re, unittest
+import json, re
 
 import yaml
 
@@ -33,15 +33,15 @@ def verdict(status="pass", omit=(), **overrides):
     return json.dumps({"checks": checks})
 
 
-class Content(unittest.TestCase):
+class TestContent:
     def test_ac9_axes_weights_checks_and_script_ids(self):
         r = yaml.safe_load(DESIGN.read_text())
-        self.assertEqual(r["rubric_name"], "refinery_design_review_v1")
-        self.assertEqual(r["pass_threshold"], 0.8)
-        self.assertEqual([a["weight"] for a in r["axes"]], [0.30, 0.20, 0.15, 0.20, 0.15])
+        assert r["rubric_name"] == "refinery_design_review_v1"
+        assert r["pass_threshold"] == 0.8
+        assert [a["weight"] for a in r["axes"]] == [0.30, 0.20, 0.15, 0.20, 0.15]
         got = {f"{a['dimension']}.{c['id']}": (c["checked_by"], c.get("script"))
                for a in r["axes"] for c in a["checks"]}
-        self.assertEqual(got, CHECK_IDS)
+        assert got == CHECK_IDS
 
 
 class DesignCase(ScorerCase):
@@ -64,70 +64,67 @@ class DesignCase(ScorerCase):
                 if p == "/api/public/scores" and b["name"].removeprefix(SCORE + ".") in CHECK_IDS}
 
 
-class Scorer(DesignCase):
+class TestScorer(DesignCase):
     def test_ac10_design_names_only(self):
         for cmd in ("rubric", "sync-rubric"):
             r = self.design(cmd)
-            self.assertEqual(r.returncode, 0, r.stderr)
+            assert r.returncode == 0, r.stderr
         r = self.run_scorer(*ON_DESIGN, "score", "--dataset", "refinery-design-cases", stdin=verdict())
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["langfuse"]["dataset_run"], f"{PROMPT}-v1")
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout)["langfuse"]["dataset_run"] == f"{PROMPT}-v1"
 
         [prompt] = self.langfuse.prompts
-        self.assertEqual(prompt["name"], PROMPT)
+        assert prompt["name"] == PROMPT
         sha = prompt["config"]["rubric_sha"]
-        self.assertIn(f"sha-{sha}", prompt["labels"])
-        self.assertEqual(prompt["config"]["rubric"], yaml.safe_load(DESIGN.read_text()))
-        self.assertEqual({k: v[0] for k, v in self.recorded().items()}, dict.fromkeys(CHECK_IDS, "pass"))
+        assert f"sha-{sha}" in prompt["labels"]
+        assert prompt["config"]["rubric"] == yaml.safe_load(DESIGN.read_text())
+        assert {k: v[0] for k, v in self.recorded().items()} == dict.fromkeys(CHECK_IDS, "pass")
         names = [b["name"] for p, b in self.langfuse.posts if p == "/api/public/scores"]
-        self.assertTrue(all(n == SCORE or n.startswith(SCORE + ".") for n in names), names)
+        assert all(n == SCORE or n.startswith(SCORE + ".") for n in names), names
         sent = json.dumps(self.langfuse.posts)
         for name in ("refinery-verifier", "refinery_verification", "Refinery verifier"):
-            self.assertNotIn(name, sent)
+            assert name not in sent
 
     def test_ac10_verifier_prompt_env_is_ignored(self):
         r = self.run_scorer(*ON_DESIGN, "sync-rubric", env={"REFINERY_VERIFIER_PROMPT": "other"})
-        self.assertEqual(json.loads(r.stdout)["name"], PROMPT, r.stderr)
+        assert json.loads(r.stdout)["name"] == PROMPT, r.stderr
 
     def test_ac10_default_scorer_is_the_verifier(self):
         r = self.run_scorer("sync-rubric")
-        self.assertEqual(json.loads(r.stdout)["name"], "refinery-verifier-rubric", r.stderr)
+        assert json.loads(r.stdout)["name"] == "refinery-verifier-rubric", r.stderr
 
     def test_ac10_design_fail_exits_1(self):
         r = self.score(verdict("fail"), None, "--dry-run")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["verdict"], "FAIL")
+        assert r.returncode == 1, r.stderr
+        assert json.loads(r.stdout)["verdict"] == "FAIL"
 
 
-class Output(DesignCase):
+class TestOutput(DesignCase):
     def test_score_lists_failed_checks_with_evidence(self):
         results = {"pass_through": {"status": "fail", "evidence": ["a.py:1"]}}
         v = verdict(omit=["layering.no_pass_through"],
                     strategic__strategic_change={"status": "fail", "evidence": "b.py:2 hack"})
         r = self.score(v, results, "--dry-run")
-        self.assertEqual(json.loads(r.stdout)["failed"],
-                         [{"check": "layering.no_pass_through", "evidence": "a.py:1"},
-                          {"check": "strategic.strategic_change", "evidence": "b.py:2 hack"}], r.stderr)
+        assert json.loads(r.stdout)["failed"] == [{"check": "layering.no_pass_through", "evidence": "a.py:1"},
+                          {"check": "strategic.strategic_change", "evidence": "b.py:2 hack"}], r.stderr
 
     def test_non_object_check_entry_is_an_error_not_a_fail(self):
         for entry in ("pass", None, ["pass"]):
-            with self.subTest(entry=entry):
-                r = self.score(verdict(strategic__strategic_change=entry))
-                self.assertEqual(r.returncode, 2, r.stdout)
-                self.assertIn("strategic.strategic_change", r.stderr)
-                self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual(self.langfuse.posts, [])
+            r = self.score(verdict(strategic__strategic_change=entry))
+            assert r.returncode == 2, (entry, r.stdout)
+            assert "strategic.strategic_change" in r.stderr, entry
+            assert "Traceback" not in r.stderr, entry
+        assert self.langfuse.posts == []
 
     def test_blank_evidence_on_a_fail_is_warned(self):
         for evidence, warned in (([""], True), ("  ", True), (None, True),
                                  ("a.py:1", False), (["a.py:1"], False)):
-            with self.subTest(evidence=evidence):
-                entry = {"status": "fail", "evidence": evidence}
-                r = self.score(verdict(strategic__strategic_change=entry), None, "--dry-run")
-                self.assertEqual(bool(json.loads(r.stdout)["warnings"]), warned, r.stdout)
+            entry = {"status": "fail", "evidence": evidence}
+            r = self.score(verdict(strategic__strategic_change=entry), None, "--dry-run")
+            assert bool(json.loads(r.stdout)["warnings"]) == warned, (evidence, r.stdout)
 
 
-class Results(DesignCase):
+class TestResults(DesignCase):
     def test_ac11_script_verdict_overrides_judge(self):
         results = {"pass_through": {"status": "fail", "evidence": ["a.py:1", "b.py:2"]},
                    "vague_names": {"status": "pass", "evidence": []},
@@ -136,89 +133,85 @@ class Results(DesignCase):
         r = self.score(verdict(omit=["naming_comments.no_workaround_comments"],
                                layering__no_pass_through={"status": "pass", "evidence": "fine"},
                                naming_comments__no_vague_names={"status": "fail", "evidence": "x"}), results)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        assert r.returncode == 0, r.stderr
         got = self.recorded()
-        self.assertEqual(got["layering.no_pass_through"], ("fail", "a.py:1; b.py:2"))
-        self.assertEqual(got["naming_comments.no_vague_names"], ("pass", None))
-        self.assertEqual(got["naming_comments.public_docstrings"], ("na", "no code"))
-        self.assertEqual(got["naming_comments.no_workaround_comments"], ("fail", "c.py:3"))
+        assert got["layering.no_pass_through"] == ("fail", "a.py:1; b.py:2")
+        assert got["naming_comments.no_vague_names"] == ("pass", None)
+        assert got["naming_comments.public_docstrings"] == ("na", "no code")
+        assert got["naming_comments.no_workaround_comments"] == ("fail", "c.py:3")
 
     def test_ac12_warn_needs_judge_evidence(self):
         warn = {"pass_through": {"status": "warn", "evidence": ["a.py:1"]},
                 "interface_ratio": {"status": "warn", "evidence": ["b.py:2"]}}
         for cid in ("layering.no_pass_through", "module_depth.deep_modules"):
             for entry in ({"status": "pass"}, {"status": "pass", "evidence": " "}, None):
-                with self.subTest(cid=cid, entry=entry):
-                    v = json.loads(verdict())
-                    if entry:
-                        v["checks"][cid] = entry
-                    else:
-                        del v["checks"][cid]
-                    r = self.score(json.dumps(v), warn)
-                    self.assertEqual(r.returncode, 2, r.stderr)
-                    self.assertIn(cid, r.stderr)
-        self.assertEqual(self.langfuse.posts, [])
+                v = json.loads(verdict())
+                if entry:
+                    v["checks"][cid] = entry
+                else:
+                    del v["checks"][cid]
+                r = self.score(json.dumps(v), warn)
+                assert r.returncode == 2, (cid, entry, r.stderr)
+                assert cid in r.stderr, (cid, entry)
+        assert self.langfuse.posts == []
         r = self.score(verdict(layering__no_pass_through={"status": "fail", "evidence": "a.py:1 forwards"}), warn)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.recorded()["layering.no_pass_through"], ("fail", "a.py:1 forwards"))
+        assert r.returncode == 0, r.stderr
+        assert self.recorded()["layering.no_pass_through"] == ("fail", "a.py:1 forwards")
 
     def test_ac12_warn_evidence_must_be_a_non_blank_string(self):
         warn = {"pass_through": {"status": "warn", "evidence": ["a.py:1"]},
                 "interface_ratio": {"status": "warn", "evidence": ["b.py:2"]}}
         for cid in ("layering.no_pass_through", "module_depth.deep_modules"):
             for evidence in ([""], ["  "], [None], {"file": ""}, True, ["a.py:1"]):
-                with self.subTest(cid=cid, evidence=evidence):
-                    v = json.loads(verdict())
-                    v["checks"][cid] = {"status": "pass", "evidence": evidence}
-                    r = self.score(json.dumps(v), warn)
-                    self.assertEqual(r.returncode, 2, r.stdout)
-                    self.assertIn(cid, r.stderr)
-        self.assertEqual(self.langfuse.posts, [])
+                v = json.loads(verdict())
+                v["checks"][cid] = {"status": "pass", "evidence": evidence}
+                r = self.score(json.dumps(v), warn)
+                assert r.returncode == 2, (cid, evidence, r.stdout)
+                assert cid in r.stderr, (cid, evidence)
+        assert self.langfuse.posts == []
 
     def test_ac14_empty_results_path_is_an_error(self):
         for cmd in ("score", "rubric"):
-            with self.subTest(cmd=cmd):
-                r = self.design(cmd, "--results", "", stdin=verdict())
-                self.assertEqual(r.returncode, 2, r.stdout)
-                self.assertIn("results file: empty path", r.stderr)
-                self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual(self.langfuse.posts, [])
+            r = self.design(cmd, "--results", "", stdin=verdict())
+            assert r.returncode == 2, (cmd, r.stdout)
+            assert "results file: empty path" in r.stderr, cmd
+            assert "Traceback" not in r.stderr, cmd
+        assert self.langfuse.posts == []
 
     def test_ac13_reviewer_check_is_judged_and_shown_script_result(self):
         results = {"new_exceptions": {"status": "fail", "evidence": ["e.py:9 raise X"]}}
         r = self.design("rubric", *self.results(results))
-        self.assertEqual(r.returncode, 0, r.stderr)
+        assert r.returncode == 0, r.stderr
         line = next(l for l in r.stdout.splitlines() if l.startswith("- `errors.errors_minimized`"))
-        self.assertIn("`new_exceptions`: fail", line)
-        self.assertIn("e.py:9 raise X", r.stdout)
-        self.assertIn('"errors.errors_minimized"', r.stdout)  # still in the example verdict
+        assert "`new_exceptions`: fail" in line
+        assert "e.py:9 raise X" in r.stdout
+        assert '"errors.errors_minimized"' in r.stdout  # still in the example verdict
         r = self.score(verdict(), results)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.recorded()["errors.errors_minimized"], ("pass", "judge"))
+        assert r.returncode == 0, r.stderr
+        assert self.recorded()["errors.errors_minimized"] == ("pass", "judge")
 
     def test_ac11_rubric_does_not_ask_for_decided_checks(self):
         r = self.design("rubric", *self.results({"pass_through": {"status": "fail", "evidence": ["a.py:1"]},
                                                  "vague_names": {"status": "warn", "evidence": ["n.py:4"]}}))
         example = json.loads(r.stdout.split("```json")[1].split("```")[0])
-        self.assertNotIn("layering.no_pass_through", example["checks"])
-        self.assertIn("naming_comments.no_vague_names", example["checks"])
-        self.assertIn("a.py:1", r.stdout)
-        self.assertIn("n.py:4", r.stdout)
+        assert "layering.no_pass_through" not in example["checks"]
+        assert "naming_comments.no_vague_names" in example["checks"]
+        assert "a.py:1" in r.stdout
+        assert "n.py:4" in r.stdout
 
     def test_ac10_published_prompt_never_includes_results(self):
         results = {"pass_through": {"status": "fail", "evidence": ["secret.py:1"]}}
         r = self.score(verdict(), results)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("secret.py", self.langfuse.prompts[0]["prompt"])
+        assert r.returncode == 0, r.stderr
+        assert "secret.py" not in self.langfuse.prompts[0]["prompt"]
 
     def test_ac14_without_entry_the_judge_grades(self):
         for results in (None, {}, {"unused_id": {"status": "fail", "evidence": []}}):
-            with self.subTest(results=results):
-                r = self.score(verdict(), results, "--dry-run")
-                self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(json.loads(r.stdout)["overall"], 1.0)
-                r = self.score(verdict(omit=SCRIPTED), results, "--dry-run")
-                self.assertEqual(r.returncode, 2, r.stdout)
+            r = self.score(verdict(), results, "--dry-run")
+            assert r.returncode == 0, (results, r.stderr)
+            assert json.loads(r.stdout)["overall"] == 1.0, results
+            r = self.score(verdict(omit=SCRIPTED), results, "--dry-run")
+            assert r.returncode == 2, (results, r.stdout)
 
     def test_ac14_malformed_results_record_nothing(self):
         bad = ["not json", "[]", '"x"', {"pass_through": "fail"}, {"pass_through": {}},
@@ -227,15 +220,10 @@ class Results(DesignCase):
                {"pass_through": {"status": "fail", "evidence": [1]}}]
         for body in bad:
             for cmd in (["score"], ["rubric"]):
-                with self.subTest(body=body, cmd=cmd):
-                    r = self.design(*cmd, *self.results(body), stdin=verdict())
-                    self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-                    self.assertIn("results", r.stderr)
-                    self.assertNotIn("Traceback", r.stderr)
+                r = self.design(*cmd, *self.results(body), stdin=verdict())
+                assert r.returncode == 2, (body, cmd, r.stdout + r.stderr)
+                assert "results" in r.stderr, (body, cmd)
+                assert "Traceback" not in r.stderr, (body, cmd)
         r = self.design("score", "--results", str(self.tmp / "missing.json"), stdin=verdict())
-        self.assertEqual(r.returncode, 2, r.stderr)
-        self.assertEqual(self.langfuse.posts, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert r.returncode == 2, r.stderr
+        assert self.langfuse.posts == []

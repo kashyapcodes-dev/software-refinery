@@ -84,7 +84,7 @@ software-refinery/
 │   └── design-review/       # rubric.yaml
 ├── scripts/
 │   └── install.sh
-└── tests/                   # unittest, local Langfuse stand-in
+└── tests/                   # pytest, local Langfuse stand-in
 ```
 
 ## Migration steps
