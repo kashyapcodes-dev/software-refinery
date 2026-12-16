@@ -1,7 +1,7 @@
 ---
 name: implement-task
 description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch from main in its own worktree, runs the task's done-when checks, and requests review from sr-reviewer. Handles review rounds and bug tasks. Never lands or pushes.
-version: 0.3.0
+version: 0.4.0
 metadata:
   hermes:
     tags: [sdlc, tdd, git, trunk-based]
@@ -10,27 +10,34 @@ metadata:
 # Implement task
 
 1. Read the task block, the repo's CLAUDE.md, the spec sections the task `covers`, and any
-   review notes on this task. Set state doing.
+   review notes on this task:
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task show <id>`, then `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> doing`
+   (`tracker: local`: read and edit `.refinery/<key>/spec.md`). State read-only git as
+   `git -C <path> ...`, one command per call.
 2. **Worktree (idempotent).** `<id>` is the spec-qualified task id (`<key>-T<n>`):
    ```
-   cd REPO && python3 ~/.software-refinery/scripts/sr worktree create <id>   # sr worktree, see `tracker`
-   cd <printed path> && pwd && git rev-parse --show-toplevel
+   python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id>   # sr worktree create: prints the path; see `tracker`
    ```
-   Edit and commit only there; notes and scratch files go in `.refinery/<key>/`. If it exits
+   Then `cd <printed path>` and confirm with `git -C <printed path> rev-parse --show-toplevel`.
+   Edit and commit only there; notes and scratch files go in `REPO/.refinery/<key>/`. If it exits
    non-zero, block with its reason; do not delete or force anything. Re-check `pwd` after any `cd`
    failure. Install dependencies in the worktree (`pnpm install` or the repo's equivalent).
 3. **Test first.** Write the failing test for each AC the task covers (named with the AC id
    when the spec has ids). Run it and confirm it fails for the right reason. Then write the
    smallest change that passes. Config-only tasks still need a check that proves the config works.
 4. **Current docs, not memory,** for any tool or library config. Note the versions you used.
-5. **Before review:** rebase on the latest main (`git rebase main`). A conflict in a
-   lockfile means taking main's version and re-running install. Then run every `done_when`
-   command **and** every check that already exists on main (lint, typecheck, test,
-   check:repo, build, e2e, whichever exist). All of them must be green.
+5. **Before review:** commit, then `git -C <worktree> rebase main`. A conflict in a
+   lockfile means taking main's version and re-running install. Then
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> check <id>` (maximum tool timeout): it runs `done_when`
+   and `.sr-checks`, and all must PASS. No `.sr-checks` and the task doesn't add it → block.
+   `tracker: local`: run every `done_when` command **and** every check that already exists on
+   main (lint, typecheck, test, check:repo, build, e2e, whichever exist) by hand.
 6. **Scope.** Anything outside the task goes in a note ("follow-up: …"), not in the diff.
    Don't do the work of a later task, even when it's easy.
 7. **Request review.** Note the branch, worktree, head sha, a 3-line summary, the tail of each
-   check's output, and devlog notes. Set state review and end `REVIEW`.
+   check's output, and devlog notes:
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> sr-coder "<note>"`, then
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> review`. End `REVIEW`.
 8. **Changes requested.** Fix them on the same branch, note "S<n> fixed in <sha>" per item,
    rebase, re-run the checks, and request review again. After 3 rounds, block
    "Awaiting Human: review loop stuck on <issue>".

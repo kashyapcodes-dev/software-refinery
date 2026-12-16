@@ -1,7 +1,7 @@
 ---
 name: design-plan
 description: sr-architect skill. From an approved spec, writes a design and commit-sized tasks, blocks for approval (Gate 2), then records the tasks under the spec (Tasks comment on the spec issue, or the local spec file).
-version: 0.4.0
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, architecture, planning]
@@ -42,7 +42,11 @@ worktree (see `tracker`).
    - **One task = one squash commit** on main, with a conventional commit message that
      follows the repo's convention.
    - Each task is independently reviewable, and `main` stays green after it lands.
-   - Each task names the AC ids it covers and runnable `done_when` commands.
+   - Each task names the AC ids it covers and runnable `done_when` commands. `done_when` grammar
+     (`sr` refuses anything else, prose included): one `command` in backticks on the field line, or
+     `- ` bullets of exactly one backticked command each.
+   - Main needs a tracked `.sr-checks` (the repo's checks, one shell command per line, `#`
+     comments). If absent, the first task adds it and the others depend on that task.
    - Make the dependencies real (needs X's files or tools), not "do in order". Maximize
      what can run in parallel.
    - Every AC in the spec is covered by at least one task. List any it can't cover.
