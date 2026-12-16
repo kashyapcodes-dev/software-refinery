@@ -3,11 +3,17 @@
 
     sr worktree create <id> [start=main]   print the path of <id>'s worktree
     sr worktree remove <id>                delete it and its branch, if landed
+    sr task show  <id>                     print the task, its notes and covered ACs
+    sr task state <id> <state>             set todo|doing|review|changes|blocked|done
+    sr task note  <id> <worker> <text>     add a note
 
+`-C REPO` (before the group) runs as if started in REPO. A task id is `<key>-T<n>`
+or `<key>-B<n>`; its spec issue is named by `.refinery/<key>/spec.md`. Only text
+written, and last edited, by the repository owner is read from GitHub.
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
 Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
 """
-import argparse, re, subprocess, sys
+import argparse, contextlib, fcntl, json, os, re, subprocess, sys
 from pathlib import Path
 
 
@@ -94,6 +100,210 @@ def remove(name):
         git(main, "update-ref", "-d", ref, sha)  # fails if the branch moved meanwhile
 
 
+STATES = ("todo", "doing", "review", "changes", "blocked", "done")
+TASKS_MARK, SPEC_MARK = "<!-- sr:tasks -->", "<!-- sr:spec -->"
+QUERY = """query($owner:String!,$name:String!,$number:Int!,$after:String){
+repository(owner:$owner,name:$name){issue(number:$number){body author{login} editor{login}
+comments(first:100,after:$after){pageInfo{hasNextPage endCursor}
+nodes{fullDatabaseId body author{login} editor{login}}}}}}"""
+
+
+def gh(*args, payload=None):
+    """Run `gh`, sending `payload` as JSON on stdin, and return its parsed output."""
+    if payload is not None:
+        args = (*args, "--input", "-")
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, encoding="utf-8",
+                           input=None if payload is None else json.dumps(payload))
+    except OSError as e:
+        raise Refused(f"cannot run gh: {e}")
+    if r.returncode:
+        raise Refused(f"gh {args[0]} failed: {r.stderr.strip()}")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:  # the output may hold untrusted text, so it is not echoed
+        raise Refused(f"gh {args[0]} returned invalid JSON")
+
+
+def unfenced(lines):
+    """Yield (index, line) for the lines outside ``` and ~~~ fences."""
+    fence = None
+    for i, line in enumerate(lines):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = None
+        elif mark:
+            fence = mark[1]
+        else:
+            yield i, line
+
+
+class Block:
+    """One `### T<n>` / `### B<n>` block of a Tasks comment.
+
+    `lines` is the whole comment split on "\\n"; the block is `lines[start:end]`
+    and `fields` maps each field name to its line number.
+    """
+
+    def __init__(self, body, number):
+        self.lines = body.split("\n")
+        self.start, self.end, self.fields, seen = None, len(self.lines), {}, set()
+        inside = False
+        for i, line in unfenced(self.lines):
+            if re.match(r"##(#)?\s", line):
+                if inside:
+                    self.end, inside = i, False
+                head = re.match(r"###\s+([TB]\d+)\b", line)
+                if head:
+                    if head[1] in seen:
+                        raise Refused(f"duplicate task {head[1]}")
+                    seen.add(head[1])
+                    if head[1] == number:
+                        self.start, inside = i, True
+                continue
+            field = inside and re.match(r"(commit|depends_on|covers|do|done_when|state):", line)
+            if field:
+                if field[1] in self.fields:
+                    raise Refused(f"duplicate {field[1]}: in {number}")
+                self.fields[field[1]] = i
+        if self.start is None:
+            raise Refused(f"no task {number} in the Tasks comment")
+
+    def value(self, name):
+        """Text after `name:` on its line, or "" if the field is absent."""
+        i = self.fields.get(name)
+        return "" if i is None else self.lines[i].partition(":")[2].strip()
+
+    def text(self):
+        """The block verbatim."""
+        return "\n".join(self.lines[self.start:self.end]).rstrip()
+
+    def with_state(self, state):
+        """The whole comment with only this block's state value replaced."""
+        if "state" not in self.fields:
+            raise Refused("the task has no state: line")
+        lines = list(self.lines)
+        i = self.fields["state"]
+        key, value, tail = re.match(r"(state:[ \t]*)(.*?)(\s*)$", lines[i]).groups()
+        lines[i] = key + state + tail
+        return "\n".join(lines)
+
+
+class Task:
+    """A task id resolved to its repository, spec issue and owner-written text."""
+
+    def __init__(self, id):
+        self.id = id
+        key, self.number = id.rsplit("-", 1)
+        (main, _), *_ = worktrees()
+        path = main / ".refinery" / key / "spec.md"
+        try:
+            # The file may be the spec comment's body, marker line included.
+            front = re.match(r"(?:<!--[^\n]*-->\r?\n)?---\r?\n(.*?)\r?\n---",
+                             path.read_text(encoding="utf-8"), re.S)
+        except OSError:
+            raise Refused(f"cannot read {path}")
+        fields = dict(re.findall(r"(?m)^(tracker|spec_issue):[ \t]*(\S+)", front[1] if front else ""))
+        if fields.get("tracker") == "local":
+            raise Refused(f"{path} says tracker: local; sr handles GitHub trackers only")
+        if not fields.get("spec_issue", "").isdigit():
+            raise Refused(f"{path} has no spec_issue: in its frontmatter")
+        self.issue = int(fields["spec_issue"])
+        repo = gh("repo", "view", "--json", "owner,name")
+        self.owner, self.name = repo["owner"]["login"], repo["name"]
+
+    def fetch(self):
+        """Return (issue body or None, comments) written only by the repository owner.
+
+        This is the sole way GitHub text enters `sr`. A body counts if its author is
+        the owner and its last editor is nobody or the owner; the rest is dropped
+        unparsed. Comments are (database id, body) pairs, oldest first.
+        """
+        def trusted(node):
+            author, editor = node["author"], node["editor"]
+            return bool(author) and author["login"] == self.owner and (
+                not editor or editor["login"] == self.owner)
+
+        body, comments, after = None, [], []
+        while True:
+            reply = gh("api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={self.owner}",
+                       "-f", f"name={self.name}", "-F", f"number={self.issue}", *after)
+            issue = reply["data"]["repository"]["issue"]
+            if issue is None:
+                raise Refused(f"no issue #{self.issue}")
+            if trusted(issue):
+                body = issue["body"]
+            page = issue["comments"]
+            comments += [(c["fullDatabaseId"], c["body"]) for c in page["nodes"] if trusted(c)]
+            if not page["pageInfo"]["hasNextPage"]:
+                return body, comments
+            after = ["-f", f"after={page['pageInfo']['endCursor']}"]
+
+    def block(self, comments):
+        """Return (comment id, Block) from the one Tasks comment among `comments`."""
+        found = [c for c in comments if c[1].split("\n")[0].rstrip("\r") == TASKS_MARK]
+        if len(found) != 1:
+            raise Refused(f"#{self.issue} needs exactly one owner-written Tasks comment, "
+                          f"found {len(found)}")
+        id, body = found[0]
+        return id, Block(body, self.number)
+
+    def show(self):
+        """The task block, its notes and the spec lines of the ACs it covers."""
+        body, comments = self.fetch()
+        _, block = self.block(comments)
+        notes = [b.rstrip() for _, b in comments if b.startswith((f"{self.id} ·", f"{self.number} ·"))]
+        spec = next((b for _, b in comments if b.split("\n")[0].rstrip("\r") == SPEC_MARK), body)
+        covered = set(re.findall(r"AC-\d+", block.value("covers")))
+        acs, taking = [], False
+        for _, line in unfenced((spec or "").splitlines()):
+            item = re.match(r"\s*[-*]\s+\**(AC-\d+)\b", line)
+            if item:
+                taking = item[1] in covered
+            elif not line.startswith((" ", "\t")):
+                taking = False
+            if taking:
+                acs.append(line)
+        parts = [block.text()]
+        if notes:
+            parts.append("\n".join(["Notes:", *notes]))
+        if acs:
+            parts.append("\n".join(["Acceptance criteria:", *acs]))
+        return "\n\n".join(parts)
+
+    @contextlib.contextmanager
+    def lock(self):
+        """Serialize Tasks comment writes for this issue across the whole machine."""
+        folder = Path.home() / ".cache" / "sr"
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / f"{self.owner}-{self.name}-{self.issue}.lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def set_state(self, state):
+        """Write the task's state and read it back; raise Refused if it was not kept."""
+        with self.lock():
+            id, block = self.block(self.fetch()[1])
+            gh("api", "-X", "PATCH", f"repos/{self.owner}/{self.name}/issues/comments/{id}",
+               payload={"body": block.with_state(state)})
+            if self.block(self.fetch()[1])[1].value("state") != state:
+                raise Refused(f"the {state} state of {self.id} was not kept; retry")
+
+    def note(self, worker, text):
+        """Add a note comment for this task."""
+        self.block(self.fetch()[1])  # an unknown task must change nothing
+        gh("api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{self.issue}/comments",
+           payload={"body": f"{self.id} · {worker} · {text}"})
+
+
+def task_id(value):
+    """argparse type: `<key>-T<n>` or `<key>-B<n>`."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*-[TB]\d+", value):
+        raise argparse.ArgumentTypeError(f"invalid task id: {value!r}")
+    return value
+
+
 def worktree_id(value):
     """argparse type: an id that is safe as both a directory and a branch name."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value):
@@ -104,7 +314,17 @@ def worktree_id(value):
 def main():
     """Parse the command line and exit with the documented status."""
     parser = argparse.ArgumentParser(prog="sr", description="Refinery helpers.")
+    parser.add_argument("-C", dest="repo", help="run as if started in this directory")
     groups = parser.add_subparsers(dest="group", required=True)
+    tasks = groups.add_parser("task").add_subparsers(dest="action", required=True)
+    for action in ("show", "state", "note"):
+        command = tasks.add_parser(action)
+        command.add_argument("id", type=task_id)
+        if action == "state":
+            command.add_argument("state", choices=STATES)
+        elif action == "note":
+            command.add_argument("worker")
+            command.add_argument("text")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
     for action in ("create", "remove"):
         command = actions.add_parser(action)
@@ -113,7 +333,20 @@ def main():
             command.add_argument("start", nargs="?", default="main")
     args = parser.parse_args()
     try:
-        if args.action == "create":
+        if args.repo:
+            try:
+                os.chdir(args.repo)
+            except OSError as e:
+                raise Refused(str(e))
+        if args.group == "task":
+            task = Task(args.id)
+            if args.action == "show":
+                print(task.show())
+            elif args.action == "state":
+                task.set_state(args.state)
+            else:
+                task.note(args.worker, args.text)
+        elif args.action == "create":
             print(create(args.id, args.start))
         else:
             remove(args.id)
