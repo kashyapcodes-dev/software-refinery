@@ -1,7 +1,7 @@
 ---
 name: implement-task
-description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch from main in its own worktree, runs the task's done-when checks, and requests review from sr-reviewer. Handles review rounds and bug tasks. Never lands or pushes.
-version: 0.4.0
+description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch in its own worktree, runs the task's done-when checks and, when green, merges it into the milestone branch. Handles bug tasks. Never touches main or pushes.
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, tdd, git, trunk-based]
@@ -9,8 +9,8 @@ metadata:
 
 # Implement task
 
-1. Read the task block, the repo's CLAUDE.md, the spec sections the task `covers`, and any
-   review notes on this task:
+1. Read the task block, the repo's CLAUDE.md, the spec sections the task `covers`, and its
+   notes:
    `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task show <id>`, then `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> doing`
    (`tracker: local`: read and edit `.refinery/<key>/spec.md`). State read-only git as
    `git -C <path> ...`, one command per call.
@@ -26,23 +26,51 @@ metadata:
    when the spec has ids). Run it and confirm it fails for the right reason. Then write the
    smallest change that passes. Config-only tasks still need a check that proves the config works.
 4. **Current docs, not memory,** for any tool or library config. Note the versions you used.
-5. **Before review:** commit, then `git -C <worktree> rebase main`. A conflict in a
-   lockfile means taking main's version and re-running install. Then
+5. **Before merging:** commit, then `git -C <worktree> rebase sr/<key>`, the milestone branch
+   (`rebase main` only if there is no `sr/<key>`: a milestone begun on main). A conflict in a
+   lockfile means taking that branch's version and re-running install. Then
    `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> check <id>` (maximum tool timeout): it runs `done_when`
    and `.sr-checks`, and all must PASS. No `.sr-checks` and the task doesn't add it → block.
    `tracker: local`: run every `done_when` command **and** every check that already exists on
-   main (lint, typecheck, test, check:repo, build, e2e, whichever exist) by hand.
+   that branch (lint, typecheck, test, check:repo, build, e2e, whichever exist) by hand.
 6. **Scope.** Anything outside the task goes in a note ("follow-up: …"), not in the diff.
    Don't do the work of a later task, even when it's easy.
-7. **Request review.** Note the branch, worktree, head sha, a 3-line summary, the tail of each
+7. **Note.** Before merging, note the branch, head sha, a 3-line summary, the tail of each
    check's output, and devlog notes:
-   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> sr-coder "<note>"`, then
-   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> review`. End `REVIEW`.
-8. **Changes requested.** Fix them on the same branch, note "S<n> fixed in <sha>" per item,
-   rebase, re-run the checks, and request review again. After 3 rounds, block
-   "Awaiting Human: review loop stuck on <issue>".
-9. **Bug tasks** from QA work the same way, starting with a failing test that reproduces the bug.
-10. Never merge, push, or commit on main.
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> sr-coder "<note>"`.
+8. **Merge.** All PASS → merge it yourself. No review per task: one reviewer reads the whole
+   milestone after every task is merged.
+   No `sr/<key>` → never `land`: the milestone began on main and finishes the old way, so this
+   would put unreviewed work there. Keep the branch, note it, set `blocked` and end
+   `BLOCKED: Awaiting Human: <key> began on main; finish <id> the old way`.
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>` (maximum tool timeout). One command locks,
+   squashes onto `sr/<key>` with the task's commit message, `Task:` and `Covers:` lines, checks
+   that commit, advances the branch, removes the worktree and branch, sets `done` and notes the
+   sha. It never pushes. Then end `DONE`. On refusal:
+   - Conflict or red check → rebase, fix, re-check, rerun. The milestone branch is unchanged,
+     your branch and worktree stay.
+   - A checkout that must be clean is dirty (Human's; don't touch) → block "Awaiting Human:
+     <its reason>".
+   - "landed <sha>, ... not done", the branch moved, another landing, or killed by timeout → rerun it.
+   - Worktree detached → run the `checkout -f` it prints, then rerun.
+
+   `tracker: local` only, by hand: take the lock `mkdir REPO/.refinery/sr-land.lock` (exists →
+   wait 60 s and retry, up to 30 min, then block; `rmdir` it on success **or** failure).
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <key>` prints the milestone worktree (`sr/<key>`); dirty → block as
+   above. After step 5 on the latest `sr/<key>`, one command per call:
+   ```
+   git -C <milestone worktree> merge --squash sr/<id>
+   ```
+   Run the full checks there, before committing. Red →
+   `git -C <milestone worktree> restore --source=HEAD --staged --worktree :/`, fix on your branch
+   and repeat. Green →
+   `git -C <milestone worktree> commit -m "<task commit message>" -m "Task: <task id>" -m "Covers: <AC ids>"`,
+   then `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove <id>`
+   (`sr worktree remove`; if it refuses, keep both and note its reason), note
+   "merged <short sha>" and set `state: done`.
+9. **Bug tasks** (from review or QA) work the same way, starting with a failing test that
+   reproduces the bug.
+10. Never push; never commit on or merge into main.
 
 ## Guardrails (learned from traces)
 - **Paths.** Run from the repo/worktree root. Packages live at `apps/<x>` and `packages/<x>` only;

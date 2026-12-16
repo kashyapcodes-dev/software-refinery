@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.3.0
+version: 0.4.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -34,7 +34,7 @@ It gives `<REPO>-wt/<id>` on branch `sr/<id>`. `remove` keeps a worktree with un
 unmerged work and says why: report that, never force-delete. If the script is not installed, use
 `git worktree add` / `git worktree remove` with the same path and branch, without `--force`.
 Ids are spec-qualified: `<key>-spec`, `<key>-T<n>`, `<key>-B<n>`, `close-<milestone>` (milestone
-name starting with the key). The main checkout changes only by review landing and release.
+name starting with the key). `<key>` alone is the milestone worktree (`sr/<key>`). The main checkout changes only at release.
 
 ## The `sr` command
 Type it in full: your real home for `/Users/<you>`, the repo for `<REPO>`; no `~`, no `cd &&`
@@ -46,7 +46,7 @@ python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task show <id>     
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task state <id> <state>
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> task note <id> <worker> "<note>"   # adds the `<id> · <worker> · ` prefix
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> check <id>                         # done_when + .sr-checks, in the task worktree
-python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>                          # sr-reviewer only
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>                          # merge into sr/<key>, after green checks (sr-coder)
 ```
 Run `check` and `land` with the maximum tool timeout; a killed run is safe to rerun. If `sr`
 refuses, act on its reason; don't redo the step by hand. In `tracker: local` projects `task`,
@@ -54,7 +54,7 @@ refuses, act on its reason; don't redo the step by hand. In `tracker: local` pro
 (`worktree` still works).
 
 Never hand-edit an existing block in the Tasks comment: set state with `sr`. Adding a new
-`### ` block (architect, QA) is the only hand edit, and it makes the owner the last editor,
+`### ` block (architect, reviewer, QA) is the only hand edit, and it makes the owner the last editor,
 which re-trusts anyone else's changes: first check the comment's `editor` is null or the owner,
 else block.
 
@@ -84,8 +84,9 @@ comment and skip duplicates.
   block, don't guess.
 - Write only in your worktree (`<REPO>-wt/<id>`) or your spec's `.refinery/<key>/`. `.refinery/` is
   local state (git-excluded), lives only in REPO, never committed.
-- **Trunk-based:** short-lived branch `sr/<id>` from the latest `main`; one squash
-  commit per task, landed only by `sr-reviewer` (`sr-release` for the close commit).
+- **Trunk-based:** `main` <- milestone branch `sr/<key>` <- short-lived task branch `sr/<id>`.
+  `sr-coder` merges each task into `sr/<key>` as one squash commit once its checks pass; one review
+  covers the whole milestone; `main` changes only at Gate 3.
   **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` branch and tag and merges the PR (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
 - Don't run a project's install or setup scripts against the real machine unless the task says
   to; read a script before passing it a flag such as `--help`. Report anything you changed

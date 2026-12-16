@@ -1,7 +1,7 @@
 ---
 name: design-plan
 description: sr-architect skill. From an approved spec, writes a design and commit-sized tasks, blocks for approval (Gate 2), then records the tasks under the spec (Tasks comment on the spec issue, or the local spec file).
-version: 0.5.0
+version: 0.6.0
 metadata:
   hermes:
     tags: [sdlc, architecture, planning]
@@ -39,9 +39,9 @@ worktree (see `tracker`).
      list. No ADR task → paste it into the plan summary note instead (local: the spec log).
 4. **Draft tasks** as task blocks (see `tracker`): github → the single Tasks comment on the spec issue (`<!-- sr:tasks -->`);
    local → under `## Tasks` in `.refinery/<key>/spec.md`. Rules:
-   - **One task = one squash commit** on main, with a conventional commit message that
+   - **One task = one squash commit** on the milestone branch `sr/<key>`, with a conventional commit message that
      follows the repo's convention.
-   - Each task is independently reviewable, and `main` stays green after it lands.
+   - Each task leaves `sr/<key>` green once merged.
    - Each task names the AC ids it covers and runnable `done_when` commands. `done_when` grammar
      (`sr` refuses anything else, prose included): one `command` in backticks on the field line, or
      `- ` bullets of exactly one backticked command each.
