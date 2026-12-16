@@ -1,4 +1,4 @@
-"""#24 AC-3..7/9: `scripts/sr check|land` against temp repos and a fake `gh`."""
+"""#24 AC-3..7/9, #26 AC-2/3/4/6: `scripts/sr check|land` against temp repos and a fake `gh`."""
 import fcntl, importlib.machinery, importlib.util, json, os, subprocess, sys, time
 
 import pytest
@@ -51,9 +51,9 @@ class TestLand:
         self.db.write_text(json.dumps({"author": "boss", "body": "spec",
                                        "comments": [comment(1, body), *extra]}))
 
-    def worktree(self, id="24-T1", files=None):
+    def worktree(self, id="24-T1", files=None, start="main"):
         tree = self.tmp / "repo-wt" / id
-        self.git(self.repo, "worktree", "add", "-q", "-b", f"sr/{id}", str(tree), "main")
+        self.git(self.repo, "worktree", "add", "-q", "-b", f"sr/{id}", str(tree), start)
         self.commit(tree, files or {f"work-{id}": "w\n"})
         return tree
 
@@ -69,27 +69,92 @@ class TestLand:
     def main(self):
         return self.git(self.repo, "rev-parse", "main")
 
+    def target(self):
+        """Tip of the milestone branch."""
+        return self.git(self.repo, "rev-parse", "refs/heads/sr/24")
+
     def assert_untouched(self, before, tree, result):
         assert result.returncode == 1 and result.stderr, result
         assert self.main() == before
+        assert self.git(self.repo, "for-each-ref", "--format=%(objectname)",
+                        "refs/heads/sr/24") in ("", before)
         assert self.git(self.repo, "status", "--porcelain") in ("", "?? dirty")
         assert self.git(tree, "symbolic-ref", "--short", "HEAD") == "sr/24-T1"
 
-    def test_ac3_land_one_squash_commit_cleanup_no_push(self):
+    def test_ac6_land_one_squash_commit_on_milestone_cleanup_no_push(self):
         tree = self.worktree()
         self.commit(tree, {"more": "m\n"})
+        (self.repo / "dirty").write_text("d")  # the main checkout is not the target
         before, remote = self.main(), self.git(self.origin, "rev-parse", "main")
         r = self.sr("land", "24-T1")
         assert r.returncode == 0, r.stderr
-        assert self.git(self.repo, "rev-parse", "main^") == before
-        assert self.git(self.repo, "log", "-1", "--format=%B") == \
+        assert self.git(self.repo, "rev-parse", "sr/24^") == before
+        assert self.git(self.repo, "log", "-1", "--format=%B", "sr/24") == \
             "feat: t1\n\nTask: 24-T1\nCovers: AC-1, AC-2"
-        assert (self.repo / "more").exists() and not tree.exists()
-        assert not self.git(self.repo, "branch", "--list", "sr/*")
-        assert self.git(self.origin, "rev-parse", "main") == remote
+        assert self.git(self.repo, "show", "sr/24:more") == "m" and not tree.exists()
+        assert self.git(self.repo, "branch", "--list", "--format=%(refname:short)", "sr/*") == "sr/24"
+        assert self.main() == before and self.git(self.origin, "rev-parse", "main") == remote
+        assert self.git(self.repo, "status", "--porcelain") == "?? dirty"
+        assert not (self.repo / "more").exists()
         data = json.loads(self.db.read_text())
         assert "state: done" in data["comments"][0]["body"]
-        assert data["comments"][-1]["body"] == f"24-T1 · sr · landed {self.main()}"
+        assert data["comments"][-1]["body"] == f"24-T1 · sr · landed {self.target()}"
+
+    def test_ac3_dependent_task_starts_with_its_dependency(self):
+        self.tasks(block(1), block(2))
+        self.worktree()
+        assert self.sr("land", "24-T1").returncode == 0
+        r = self.sr("worktree", "create", "24-T2")
+        assert r.returncode == 0, r.stderr
+        assert (self.tmp / "repo-wt" / "24-T2" / "work-24-T1").exists()
+
+    def test_ac4_milestone_worktree_is_fast_forwarded_only_when_clean(self):
+        tree = self.worktree()
+        milestone = self.tmp / "repo-wt" / "24"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "sr/24", str(milestone), "main")
+        (milestone / "dirty").write_text("d")
+        before = self.main()
+        self.assert_untouched(before, tree, self.sr("land", "24-T1"))
+        (milestone / "dirty").unlink()
+        r = self.sr("land", "24-T1")
+        assert r.returncode == 0, r.stderr
+        assert (milestone / "work-24-T1").exists() and self.main() == before
+        assert self.git(milestone, "status", "--porcelain") == ""
+
+    def test_ac4_main_checkout_on_milestone_branch_refuses(self):
+        tree = self.worktree()
+        self.git(self.repo, "switch", "-qc", "sr/24")
+        before = self.main()
+        r = self.sr("land", "24-T1")
+        self.assert_untouched(before, tree, r)
+        assert "sr/24 checked out" in r.stderr
+
+    @pytest.mark.parametrize("command", ["check", "land"])
+    def test_ac2_sr_checks_union_of_main_and_milestone(self, command):
+        self.git(self.repo, "switch", "-qc", "sr/24")
+        self.commit(self.repo, {".sr-checks": "test ! -e broken\necho milestone\n"})
+        self.git(self.repo, "switch", "-q", "main")
+        tree = self.worktree(start="sr/24")
+        (tree / ".sr-checks").write_text("echo branch\n")
+        self.git(tree, "commit", "-qam", "drop")
+        self.commit(self.repo, {".sr-checks": "test ! -e broken\necho main\n"})
+        r = self.sr(command, "24-T1")
+        for line in ("PASS echo main", "PASS echo milestone", "PASS test ! -e broken"):
+            assert line in r.stdout, r
+
+    def test_in_flight_milestone_still_lands_on_main(self):
+        self.commit(self.repo, {"old": "o\n"}, "feat: old\n\nTask: 24-T9\n")
+        self.tasks(block(1))
+        self.worktree()
+        (self.repo / "dirty").write_text("d")
+        r = self.sr("land", "24-T1")
+        assert r.returncode == 1 and "uncommitted" in r.stderr, r
+        (self.repo / "dirty").unlink()
+        before = self.main()
+        r = self.sr("land", "24-T1")
+        assert r.returncode == 0, r.stderr
+        assert self.git(self.repo, "rev-parse", "main^") == before
+        assert not self.git(self.repo, "branch", "--list", "sr/*")
 
     def test_ac3_commit_hooks_run(self):
         tree = self.worktree()
@@ -108,13 +173,13 @@ class TestLand:
         (tree / ".refinery").mkdir()  # makes remove() refuse after the merge
         (tree / ".refinery" / "x").write_text("x")
         r = self.sr("land", "24-T1")
-        assert r.returncode == 1 and f"landed {self.main()}" in r.stderr, r.stderr
-        landed = self.main()
+        assert r.returncode == 1 and f"landed {self.target()}" in r.stderr, r.stderr
+        landed = self.target()
         (tree / ".refinery" / "x").unlink()
         (tree / ".refinery").rmdir()
         r = self.sr("land", "24-T1")
         assert r.returncode == 0, r.stderr
-        assert self.main() == landed and not tree.exists()
+        assert self.target() == landed and not tree.exists()
         assert "state: done" in json.loads(self.db.read_text())["comments"][0]["body"]
 
     def test_ac4_green_on_branch_red_on_main(self):
@@ -166,13 +231,11 @@ class TestLand:
         r = self.sr("check", "24-T1")
         assert r.returncode == 1 and ".sr-checks" in r.stderr
 
-    @pytest.mark.parametrize("case", ["dirty-main", "dirty-tree", "conflict", "red",
+    @pytest.mark.parametrize("case", ["dirty-tree", "conflict", "red",
                                       "tracked-changed", "no-commit"])
     def test_ac7_refusals_leave_main(self, case):
         tree = self.worktree(files={"base": "branch\n"})
-        if case == "dirty-main":
-            (self.repo / "dirty").write_text("d")
-        elif case == "dirty-tree":
+        if case == "dirty-tree":
             (tree / "dirty").write_text("d")
         elif case == "conflict":
             self.commit(self.repo, {"base": "main\n"})
@@ -192,26 +255,30 @@ class TestLand:
         (tree / "local.cfg").write_text("branch\n")
         self.git(tree, "add", "-f", "local.cfg")
         self.git(tree, "commit", "-qm", "force")
-        (self.repo / "local.cfg").write_text("mine\n")
+        milestone = self.tmp / "repo-wt" / "24"
+        self.git(self.repo, "worktree", "add", "-q", "-b", "sr/24", str(milestone), "main")
+        (milestone / "local.cfg").write_text("mine\n")
         before = self.main()
         r = self.sr("land", "24-T1")
         self.assert_untouched(before, tree, r)
         assert "local.cfg" in r.stderr
-        assert (self.repo / "local.cfg").read_text() == "mine\n"
+        assert (milestone / "local.cfg").read_text() == "mine\n"
 
     @pytest.mark.parametrize("branch", ["absent", "empty"])
     def test_ac3_reverted_landing_is_not_done(self, branch):
         self.worktree()
         assert self.sr("land", "24-T1").returncode == 0
+        self.git(self.repo, "switch", "-q", "sr/24")
         self.git(self.repo, "revert", "--no-edit", "HEAD")
+        self.git(self.repo, "switch", "-q", "main")
         self.tasks(block(1))
         if branch == "empty":
             self.git(self.repo, "worktree", "add", "-q", "-b", "sr/24-T1",
-                     str(self.tmp / "repo-wt" / "24-T1"), "main")
-        reverted = self.main()
+                     str(self.tmp / "repo-wt" / "24-T1"), "sr/24")
+        reverted = self.target()
         r = self.sr("land", "24-T1")
-        assert r.returncode == 1 and "no longer on main" in r.stderr, r
-        assert self.main() == reverted
+        assert r.returncode == 1 and "no longer on sr/24" in r.stderr, r
+        assert self.target() == reverted
         assert "state: review" in json.loads(self.db.read_text())["comments"][0]["body"]
 
     @pytest.mark.parametrize("command", ["check", "land"])
@@ -252,7 +319,7 @@ class TestLand:
         for p in running:
             out, err = p.communicate(timeout=60)
             assert p.returncode == 0, out + err
-        assert self.git(self.repo, "rev-list", "--count", f"{before}..main") == "2"
+        assert self.git(self.repo, "rev-list", "--count", f"{before}..sr/24") == "2"
 
     def test_ac7_sigterm_restores_branch(self):
         tree = self.worktree()
