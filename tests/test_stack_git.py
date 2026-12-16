@@ -45,8 +45,8 @@ class Repo:
         self.git("push", "-q", "origin", "HEAD:main")
         return sha
 
-    def restack(self, cut, below, *targets, merged=None):
-        """At `cut`: (ours-merge of a stack squash,) merge main and the head below, push."""
+    def restack(self, cut, below, *targets, merged=None, close=False):
+        """At `cut`: (ours-merge of a stack squash,) merge main, the head below (and close), push."""
         self.git("fetch", "-q", "origin")
         self.git("checkout", "-q", "--detach", cut)
         if merged:
@@ -54,6 +54,8 @@ class Repo:
         self.git("merge", "-q", "--no-edit", "origin/main")
         if below:
             self.git("merge", "-q", "--no-edit", "origin/" + below)
+        if close:
+            self.git("merge", "-q", "--no-edit", "origin/" + TOP)
         for target in targets:
             self.git("push", "-q", "origin", "HEAD:refs/heads/" + target)
 
@@ -131,3 +133,13 @@ def test_ac9_refresh_after_partial_merge_keeps_outside_change_out_of_the_diff(re
     repo.restack(f"origin/{B2}", None, B2, merged=squashed)
     assert repo.changed(B2) == ["a", "b"]
     assert repo.git("show", f"origin/{B2}:foreign") == "x"
+
+
+def test_ac3_close_branch_edit_reaches_top_and_pushes_fast_forward(repo):
+    repo.git("checkout", "-q", "--detach", "origin/" + TOP)
+    repo.commit("devlog", "changes\n")
+    repo.git("push", "-q", "origin", "HEAD:refs/heads/" + TOP)
+    repo.restack(f"origin/{B2}", B1, B2, TOP, close=True)
+    repo.git("fetch", "-q", "origin")
+    assert repo.same(f"origin/{B2}", f"origin/{TOP}")
+    assert "devlog" in repo.changed(B2)

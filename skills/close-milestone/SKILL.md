@@ -91,8 +91,9 @@ One PR per group, in commit order, branch `sr/close-<milestone>-<n>-<slug>`; the
 each other on the branch below. A group's cut is its last commit; the last cut is the close branch tip.
 Restack bottom-up in one detached worktree (`git -C <REPO> worktree add --detach <REPO>-wt/stack-<milestone>
 <cut>`, then `git checkout --detach <cut>` for the next). The cut is the branch's remote head once it
-exists. At each: `git merge origin/main`, then merge the head below, then
-`git push origin HEAD:refs/heads/<branch>` (fast-forward; never force). Push the top also to
+exists. At each: `git merge origin/main`, then merge the head below (top only: then
+`git merge origin/sr/close-<milestone>`, so close-branch doc edits and synced `sr/<key>` commits are in it),
+then `git push origin HEAD:refs/heads/<branch>` (fast-forward; never force). Push the top also to
 `sr/close-<milestone>` and `git merge --ff-only` that in the close worktree. So every head holds `main` and
 the head below. Require `git diff --quiet <top head> origin/sr/close-<milestone>`. Conflict while creating:
 move the cut (join the groups). Conflict later: block.

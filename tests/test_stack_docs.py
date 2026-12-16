@@ -83,3 +83,8 @@ def test_ac1_refinery_and_worker_text_match():
     assert "`gh pr merge --merge`" not in refinery
     has("`gh pr edit`", text=refinery)
     has("stack", text=read("workers/sr-release/worker.md"))
+
+
+def test_ac3_top_restack_merges_the_close_branch_before_pushing():
+    ordered("merge the head below", "`git merge origin/sr/close-<milestone>`",
+            "`git push origin HEAD:refs/heads/<branch>`")
