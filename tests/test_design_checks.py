@@ -5,8 +5,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 DIR = REPO / "scorers" / "design-review"
@@ -21,13 +22,13 @@ def git(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=env)
 
 
-class Case(unittest.TestCase):
+class Case:
     """A throwaway git repo with one base commit; tests add uncommitted changes on top."""
 
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name) / "proj"
+    @pytest.fixture(autouse=True)
+    def project(self, tmp_path):
+        self.tmp = tmp_path
+        self.root = tmp_path / "proj"
         self.root.mkdir()
         self.script = DIR / "checks.py"
         git(self.root, "init", "-q", "-b", "main")
@@ -54,8 +55,7 @@ class Case(unittest.TestCase):
 
     def copy_with_config(self, cfg):
         """Copy script + config to a tmp dir (no code edit needed to change behaviour)."""
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp = Path(tempfile.mkdtemp(dir=self.tmp))
         shutil.copy(self.script, tmp / "checks.py")
         if isinstance(cfg, str):
             (tmp / "checks.config.json").write_text(cfg)
@@ -67,111 +67,109 @@ class Case(unittest.TestCase):
 class TestEngine(Case):
     def test_ac1_all_ids_shape_exit0(self):
         code, out = self.result()
-        self.assertEqual(code, 0)
-        self.assertEqual(set(out), IDS)
+        assert code == 0
+        assert set(out) == IDS
         for v in out.values():
-            self.assertIn(v["status"], {"pass", "fail", "warn", "na"})
-            self.assertIsInstance(v["evidence"], list)
+            assert v["status"] in {"pass", "fail", "warn", "na"}
+            assert isinstance(v["evidence"], list)
             if v["status"] == "na":
-                self.assertTrue(v["reason"])
+                assert v["reason"]
 
     def test_ac1_fail_exits_1(self):
         self.write("a.py", "# FIXME later\n")
         code, out = self.result()
-        self.assertEqual(code, 1)
-        self.assertEqual(out["workaround_comments"]["status"], "fail")
+        assert code == 1
+        assert out["workaround_comments"]["status"] == "fail"
 
     def test_ac1_bad_ref_exit2(self):
-        self.assertEqual(self.run_checks("nope-ref").returncode, 2)
+        assert self.run_checks("nope-ref").returncode == 2
 
     def test_ac1_deterministic(self):
         self.write("a.py", "# hack\n# kludge\n")
         self.write("b.ts", "// xxx\n")
-        self.assertEqual(self.run_checks().stdout, self.run_checks().stdout)
+        assert self.run_checks().stdout == self.run_checks().stdout
 
     def test_ac1_legacy_debt_ignored(self):
         self.write("old.py", "# FIXME old debt\n")
         self.commit("legacy")
         self.write("new.py", '"""New."""\n')
         code, out = self.result()
-        self.assertEqual(code, 0)
-        self.assertEqual(out["workaround_comments"]["status"], "pass")
+        assert code == 0
+        assert out["workaround_comments"]["status"] == "pass"
 
     def test_ac1_evidence_sorted_deduped_capped(self):
         self.write("b.py", "# hack\n")
         self.write("a.py", "# hack\n# hack\n")
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"]["evidence"], ["a.py:1", "a.py:2", "b.py:1"])
+        assert out["workaround_comments"]["evidence"] == ["a.py:1", "a.py:2", "b.py:1"]
         self.write("big.py", "# hack\n" * 200)
         _, out = self.result()
-        self.assertLessEqual(len(out["workaround_comments"]["evidence"]), 50)
+        assert len(out["workaround_comments"]["evidence"]) <= 50
 
     def test_malformed_config_exit2(self):
-        self.assertEqual(self.run_checks(script=self.copy_with_config("{not json")).returncode, 2)
+        assert self.run_checks(script=self.copy_with_config("{not json")).returncode == 2
 
     def test_missing_config_keys_use_defaults(self):
         self.write("a.py", "# hack\n")
         code, out = self.result(script=self.copy_with_config({}))
-        self.assertEqual(code, 1)
-        self.assertEqual(out["workaround_comments"]["status"], "fail")
+        assert code == 1
+        assert out["workaround_comments"]["status"] == "fail"
 
-    def test_ac7_warn_cap(self):
+    def test_ac7_warn_cap(self, monkeypatch):
         """Engine caps interface_ratio / new_exceptions at warn even if a check says fail."""
-        sys.path.insert(0, str(DIR))
-        self.addCleanup(sys.path.remove, str(DIR))
+        monkeypatch.syspath_prepend(str(DIR))
         import checks
         for cid in ("interface_ratio", "new_exceptions"):
-            self.assertEqual(checks.cap(cid, "fail"), "warn")
-            self.assertEqual(checks.cap(cid, "pass"), "pass")
-        self.assertEqual(checks.cap("vague_names", "fail"), "fail")
+            assert checks.cap(cid, "fail") == "warn"
+            assert checks.cap(cid, "pass") == "pass"
+        assert checks.cap("vague_names", "fail") == "fail"
 
-    def test_crashing_check_becomes_na(self):
-        sys.path.insert(0, str(DIR))
-        self.addCleanup(sys.path.remove, str(DIR))
+    def test_crashing_check_becomes_na(self, monkeypatch):
+        monkeypatch.syspath_prepend(str(DIR))
         import checks
 
         def boom(ctx):
             raise RuntimeError("boom")
         out = checks.run_check("x", boom, None)
-        self.assertEqual(out["status"], "na")
-        self.assertIn("boom", out["reason"])
+        assert out["status"] == "na"
+        assert "boom" in out["reason"]
 
 
 class TestWorkaround(Case):
     def test_ac4_fail_without_url(self):
         self.write("a.py", "x = 1  # temporary workaround\n")
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
+        assert out["workaround_comments"] == {"status": "fail", "evidence": ["a.py:1"]}
 
     def test_ac4_fail_ts(self):
         self.write("a.ts", "// kludge\n")
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"]["status"], "fail")
+        assert out["workaround_comments"]["status"] == "fail"
 
     def test_ac4_pass_with_url(self):
         self.write("a.py", "# workaround for https://github.com/o/r/issues/1\n")
         self.write("b.ts", "// HACK see http://example.com/issue/2\n")
         code, out = self.result()
-        self.assertEqual((code, out["workaround_comments"]["status"]), (0, "pass"))
+        assert (code, out["workaround_comments"]["status"]) == (0, "pass")
 
     def test_ac4_url_must_be_same_line(self):
         self.write("a.py", "# hack\n# https://github.com/o/r/issues/1\n")
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"]["evidence"], ["a.py:1"])
+        assert out["workaround_comments"]["evidence"] == ["a.py:1"]
 
     def test_ac6_words_from_config(self):
         cfg = json.loads((DIR / "checks.config.json").read_text())
         self.write("a.py", "# banana\n")
         script = self.copy_with_config(cfg)
-        self.assertEqual(self.result(script=script)[1]["workaround_comments"]["status"], "pass")
+        assert self.result(script=script)[1]["workaround_comments"]["status"] == "pass"
         cfg["workaround_comments"]["words"].append("banana")
         script = self.copy_with_config(cfg)
-        self.assertEqual(self.result(script=script)[1]["workaround_comments"]["status"], "fail")
+        assert self.result(script=script)[1]["workaround_comments"]["status"] == "fail"
 
     def test_other_language_ignored(self):
         self.write("a.rb", "# hack\n")
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"]["status"], "pass")
+        assert out["workaround_comments"]["status"] == "pass"
 
 
 class TestDesignTwice(Case):
@@ -180,32 +178,32 @@ class TestDesignTwice(Case):
 
     def test_ac8_missing_na(self):
         _, out = self.result()
-        self.assertEqual(out["design_twice_sections"]["status"], "na")
-        self.assertTrue(out["design_twice_sections"]["reason"])
+        assert out["design_twice_sections"]["status"] == "na"
+        assert out["design_twice_sections"]["reason"]
 
     def test_ac8_invalid_fails_with_lines(self):
         self.design("# Design\n\nnothing here\n")
         code, out = self.result()
-        self.assertEqual(code, 1)
+        assert code == 1
         d = out["design_twice_sections"]
-        self.assertEqual(d["status"], "fail")
-        self.assertTrue(d["evidence"])
+        assert d["status"] == "fail"
+        assert d["evidence"]
 
     def test_ac8_valid_passes(self):
         self.design(GOOD_DESIGN.read_text())
         _, out = self.result()
-        self.assertEqual(out["design_twice_sections"]["status"], "pass")
+        assert out["design_twice_sections"]["status"] == "pass"
 
 
     def test_ac2_per_spec_design_checked(self):
         self.write(".refinery/27/design.md", GOOD_DESIGN.read_text())
         _, out = self.result()
-        self.assertEqual(out["design_twice_sections"]["status"], "pass")
+        assert out["design_twice_sections"]["status"] == "pass"
         self.write(".refinery/28/design.md", "# Design\n\nnothing here\n")
         _, out = self.result()
         d = out["design_twice_sections"]
-        self.assertEqual(d["status"], "fail")
-        self.assertTrue(all(e.startswith(".refinery/28/design.md: ") for e in d["evidence"]), d)
+        assert d["status"] == "fail"
+        assert all(e.startswith(".refinery/28/design.md: ") for e in d["evidence"]), d
 
 
 class TestPythonAst(Case):
@@ -215,77 +213,77 @@ class TestPythonAst(Case):
 
     def test_docstring_pass_and_fail(self):
         self.write("a.py", '"""m."""\n\n\ndef f():\n    """d."""\n\n\nclass C:\n    """c."""\n\n    def m(self):\n        """m."""\n')
-        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        assert self.status("docstring_coverage")["status"] == "pass"
         self.write("b.py", "def g():\n    return 1\n")
         v = self.status("docstring_coverage")
-        self.assertEqual(v["status"], "fail")
-        self.assertEqual(v["evidence"], ["b.py:1"])
+        assert v["status"] == "fail"
+        assert v["evidence"] == ["b.py:1"]
 
     def test_docstring_private_and_dunder_exempt(self):
         self.write("_p.py", "def _x():\n    return 1\n\n\nclass _K:\n    def m(self):\n        return 1\n")
         self.write("c.py", '"""m."""\n\n\nclass C:\n    """c."""\n\n    def __repr__(self):\n        return "c"\n')
-        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        assert self.status("docstring_coverage")["status"] == "pass"
 
     def test_docstring_only_added_headers(self):
         self.write("a.py", '"""m."""\n\n\ndef f():\n    return 1\n')
         self.commit("legacy")
         self.write("a.py", '"""m."""\n\n\ndef f():\n    return 2\n')
-        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        assert self.status("docstring_coverage")["status"] == "pass"
 
     def test_delete_only_and_rename(self):
         self.write("a.py", "def f():\n    return 1\n")
         self.commit("legacy")
         (self.root / "a.py").unlink()
-        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        assert self.status("docstring_coverage")["status"] == "pass"
         self.write("a.py", '"""m."""\n\n\ndef f():\n    """d."""\n    return 1\n')
         self.commit("restore")
         git(self.root, "mv", "a.py", "b.py")
         out = self.result()[1]
         for cid in ("docstring_coverage", "pass_through", "interface_ratio"):
-            self.assertEqual(out[cid]["status"], "pass", cid)
+            assert out[cid]["status"] == "pass", cid
 
     def test_pass_through(self):
         self.write("a.py", '"""m."""\n\n\ndef f(a, b):\n    """d."""\n    return g(a, b)\n')
         v = self.status("pass_through")
-        self.assertEqual((v["status"], v["evidence"]), ("fail", ["a.py:4"]))
+        assert (v["status"], v["evidence"]) == ("fail", ["a.py:4"])
 
     def test_pass_through_method_and_pass(self):
         self.write("a.py", "class C:\n    def f(self, a):\n        return self.x.f(a)\n")
-        self.assertEqual(self.status("pass_through")["status"], "fail")
+        assert self.status("pass_through")["status"] == "fail"
         self.write("a.py", "class C:\n    def f(self, a):\n        return self.x.f(a + 1)\n\n"
                    "    def g(self, a):\n        y = a\n        return h(y)\n\n    def k(self):\n        return h()\n")
-        self.assertEqual(self.status("pass_through")["status"], "pass")
+        assert self.status("pass_through")["status"] == "pass"
 
     def test_interface_ratio_warns_never_fails(self):
         self.write("a.py", '"""m."""\n\n\ndef f(a, b, c, d, e, f):\n    """d."""\n    return 1\n')
         code, out = self.result()
-        self.assertEqual(out["interface_ratio"]["status"], "warn")
-        self.assertEqual(out["interface_ratio"]["evidence"], ["a.py:4"])
-        self.assertEqual(code, 0)
+        assert out["interface_ratio"]["status"] == "warn"
+        assert out["interface_ratio"]["evidence"] == ["a.py:4"]
+        assert code == 0
 
     def test_interface_ratio_pass_and_config(self):
         src = '"""m."""\n\n\ndef f(a, b):\n    """d."""\n    return 1\n'
         self.write("a.py", src)
-        self.assertEqual(self.status("interface_ratio")["status"], "pass")
+        assert self.status("interface_ratio")["status"] == "pass"
         cfg = json.loads((DIR / "checks.config.json").read_text())
         cfg["interface_ratio"]["max_params"] = 1
-        self.assertEqual(self.result(script=self.copy_with_config(cfg))[1]["interface_ratio"]["status"], "warn")
+        assert self.result(script=self.copy_with_config(cfg))[1]["interface_ratio"]["status"] == "warn"
 
     def test_interface_ratio_too_wide(self):
         body = "".join(f"def f{i}():\n    \"\"\"d.\"\"\"\n    a = 1\n    b = 2\n    return a + b\n\n\n" for i in range(8))
         self.write("a.py", '"""m."""\n\n\n' + body)
-        self.assertEqual(self.status("interface_ratio")["status"], "warn")
+        assert self.status("interface_ratio")["status"] == "warn"
 
     def test_typescript_is_na(self):
         self.write("a.ts", "export function f(a: number) { return a }\n")
         out = self.result()[1]
         for cid in ("docstring_coverage", "pass_through", "interface_ratio"):
-            self.assertEqual(out[cid]["status"], "na", cid)
-            self.assertTrue(out[cid]["reason"])
+            assert out[cid]["status"] == "na", cid
+            assert out[cid]["reason"]
 
     def test_syntax_error_skipped(self):
         self.write("a.py", "def (:\n")
-        self.assertEqual(self.status("docstring_coverage")["status"], "pass")
+        assert self.status("docstring_coverage")["status"] == "pass"
 
 
 class TestNewExceptions(Case):
@@ -297,30 +295,30 @@ class TestNewExceptions(Case):
 
     def test_ac7_py_raise_warns(self):
         v = self.status("a.py", "def f():\n    raise ValueError('x')\n")
-        self.assertEqual(v["status"], "warn")
-        self.assertEqual(v["evidence"], ["a.py:2"])
+        assert v["status"] == "warn"
+        assert v["evidence"] == ["a.py:2"]
 
     def test_py_exception_class_warns(self):
-        self.assertEqual(self.status("a.py", "class Boom(Exception):\n    pass\n")["status"], "warn")
+        assert self.status("a.py", "class Boom(Exception):\n    pass\n")["status"] == "warn"
 
     def test_py_pass(self):
-        self.assertEqual(self.status("a.py", "def f():\n    return 1\n")["status"], "pass")
+        assert self.status("a.py", "def f():\n    return 1\n")["status"] == "pass"
 
     def test_ac7_ts_throw_warns(self):
         v = self.status("a.ts", "export function f() {\n  throw new Error('x');\n}\n")
-        self.assertEqual((v["status"], v["evidence"]), ("warn", ["a.ts:2"]))
+        assert (v["status"], v["evidence"]) == ("warn", ["a.ts:2"])
 
     def test_ts_error_class_warns(self):
-        self.assertEqual(self.status("a.ts", "class Boom extends Error {}\n")["status"], "warn")
+        assert self.status("a.ts", "class Boom extends Error {}\n")["status"] == "warn"
 
     def test_ts_pass(self):
-        self.assertEqual(self.status("a.ts", "export const f = () => 1;\n")["status"], "pass")
+        assert self.status("a.ts", "export const f = () => 1;\n")["status"] == "pass"
 
     def test_legacy_raise_ignored(self):
         self.write("a.py", "def f():\n    raise ValueError('x')\n")
         self.commit()
         self.write("a.py", "def f():\n    raise ValueError('x')\n\n\ndef g():\n    return 1\n")
-        self.assertEqual(self.result()[1]["new_exceptions"]["status"], "pass")
+        assert self.result()[1]["new_exceptions"]["status"] == "pass"
 
 
 class TestVagueNames(Case):
@@ -330,41 +328,41 @@ class TestVagueNames(Case):
 
     def test_py_fail_variants(self):
         v = self.status("a.py", "def helper(x):\n    return x\n\n\ndef g(data):\n    tmp = 1\n    return tmp\n")
-        self.assertEqual(v["status"], "fail")
-        self.assertEqual(v["evidence"], ["a.py:1", "a.py:5", "a.py:6"])
+        assert v["status"] == "fail"
+        assert v["evidence"] == ["a.py:1", "a.py:5", "a.py:6"]
 
     def test_py_pass(self):
         v = self.status("a.py", "def total(prices):\n    return sum(prices)\n")
-        self.assertEqual(v["status"], "pass")
+        assert v["status"] == "pass"
 
     def test_py_use_not_binding_passes(self):
         v = self.status("a.py", "def total(prices):\n    return prices.data\n")
-        self.assertEqual(v["status"], "pass")
+        assert v["status"] == "pass"
 
     def test_py_legacy_name_ignored(self):
         self.write("a.py", "tmp = 1\n")
         self.commit()
         self.write("a.py", "tmp = 1\nprice = 2\n")
-        self.assertEqual(self.result()[1]["vague_names"]["status"], "pass")
+        assert self.result()[1]["vague_names"]["status"] == "pass"
 
     def test_py_syntax_error_does_not_crash(self):
-        self.assertEqual(self.status("a.py", "def (:\n")["status"], "pass")
+        assert self.status("a.py", "def (:\n")["status"] == "pass"
 
     def test_ts_fail(self):
         v = self.status("a.ts", "const data = 1;\nexport function helper() {}\nlet ok = 2;\n")
-        self.assertEqual((v["status"], v["evidence"]), ("fail", ["a.ts:1", "a.ts:2"]))
+        assert (v["status"], v["evidence"]) == ("fail", ["a.ts:1", "a.ts:2"])
 
     def test_ts_pass(self):
-        self.assertEqual(self.status("a.ts", "const price = 1;\n")["status"], "pass")
+        assert self.status("a.ts", "const price = 1;\n")["status"] == "pass"
 
     def test_ac6_deny_list_edit_flips_result(self):
         src = "def total(prices):\n    return sum(prices)\n"
-        self.assertEqual(self.status("a.py", src)["status"], "pass")
+        assert self.status("a.py", src)["status"] == "pass"
         script = self.copy_with_config({"vague_names": {"deny": ["total"]}})
-        self.assertEqual(self.result(script=script)[1]["vague_names"]["status"], "fail")
+        assert self.result(script=script)[1]["vague_names"]["status"] == "fail"
         script = self.copy_with_config({"vague_names": {"deny": []}})
         self.write("b.py", "tmp = 1\n")
-        self.assertEqual(self.result(script=script)[1]["vague_names"]["status"], "pass")
+        assert self.result(script=script)[1]["vague_names"]["status"] == "pass"
 
 
 class TestLinters(Case):
@@ -397,32 +395,32 @@ class TestLinters(Case):
         self.write("a.py", "x = 1\ny = 2\n")
         self.shim("ruff", self.ruff_out(("ERA001", "a.py", 2)))
         code, out = self.result()
-        self.assertEqual(out["commented_out_code"], {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"})
-        self.assertEqual(code, 1)
+        assert out["commented_out_code"] == {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"}
+        assert code == 1
 
     def test_ac3_ruff_prefix_rule_and_clean_pass(self):
         self.write("ruff.toml", "")
         self.write("a.py", "x = 1\n")
         self.shim("ruff", self.ruff_out(("TRY003", "a.py", 1)))
         _, out = self.result()
-        self.assertEqual(out["new_exceptions"]["status"], "warn")  # AC-7 cap still applies
-        self.assertEqual(out["new_exceptions"]["via"], "ruff")
-        self.assertEqual(out["layer_contracts"], {"status": "pass", "evidence": [], "via": "ruff"})
+        assert out["new_exceptions"]["status"] == "warn"  # AC-7 cap still applies
+        assert out["new_exceptions"]["via"] == "ruff"
+        assert out["layer_contracts"] == {"status": "pass", "evidence": [], "via": "ruff"}
 
     def test_ac3_eslint_configured_maps_findings(self):
         self.write("eslint.config.js", "export default [];\n")
         self.write("a.ts", "const a = 1;\nconst b = 2;\n")
         self.shim("eslint", self.eslint_out(("id-denylist", "a.ts", 2)))
         _, out = self.result()
-        self.assertEqual(out["vague_names"], {"status": "fail", "evidence": ["a.ts:2"], "via": "eslint"})
+        assert out["vague_names"] == {"status": "fail", "evidence": ["a.ts:2"], "via": "eslint"}
 
     def test_ac3_unconfigured_uses_builtin_or_na(self):
         self.write("a.py", "x = 1  # hack\n")
         self.shim("ruff", self.ruff_out(("ERA001", "a.py", 1)))  # on PATH, project has no ruff config
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
-        self.assertEqual(out["commented_out_code"]["status"], "na")
-        self.assertTrue(out["commented_out_code"]["reason"])
+        assert out["workaround_comments"] == {"status": "fail", "evidence": ["a.py:1"]}
+        assert out["commented_out_code"]["status"] == "na"
+        assert out["commented_out_code"]["reason"]
 
     def test_ac3_crash_and_garbage_fall_back(self):
         self.write("ruff.toml", "")
@@ -430,15 +428,15 @@ class TestLinters(Case):
         for stdout, code in (("", 2), ("not json", 0), ('{"a": 1}', 0)):
             self.shim("ruff", stdout, code)
             c, out = self.result()
-            self.assertEqual(out["commented_out_code"]["status"], "na", stdout)
-            self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
-            self.assertEqual(c, 1)
+            assert out["commented_out_code"]["status"] == "na", stdout
+            assert out["workaround_comments"] == {"status": "fail", "evidence": ["a.py:1"]}
+            assert c == 1
 
     def test_ac3_missing_binary_falls_back(self):
         self.write("ruff.toml", "")
         self.write("a.py", "x = 1\n")
         _, out = self.result()
-        self.assertEqual(out["commented_out_code"]["status"], "na")
+        assert out["commented_out_code"]["status"] == "na"
 
     def test_ac3_findings_off_added_lines_dropped(self):
         self.write("a.py", "old = 1\n")
@@ -447,14 +445,14 @@ class TestLinters(Case):
         self.write("ruff.toml", "")
         self.shim("ruff", self.ruff_out(("ERA001", "a.py", 1), ("ERA001", "other.py", 1)))
         _, out = self.result()
-        self.assertEqual(out["commented_out_code"]["status"], "pass")
+        assert out["commented_out_code"]["status"] == "pass"
 
     def test_ac4_linter_findings_still_need_no_url(self):
         self.write("ruff.toml", "")
         self.write("a.py", "# TODO https://github.com/o/r/issues/1\n# TODO later\n")
         self.shim("ruff", self.ruff_out(("TD003", "a.py", 1), ("FIX002", "a.py", 2)))
         _, out = self.result()
-        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"})
+        assert out["workaround_comments"] == {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"}
 
     def test_ac3_linter_runs_once_per_tool(self):
         self.write("ruff.toml", "")
@@ -462,8 +460,4 @@ class TestLinters(Case):
         log = self.root.parent / "calls"
         self.shim("ruff", "[]", log=log)
         self.result()
-        self.assertEqual(log.read_text(), "x")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert log.read_text() == "x"
