@@ -51,7 +51,7 @@ def test_ac6_merges_bottom_up_with_base_main_and_allowed_method():
 
 
 def test_ac7_guard_sits_before_every_ours_merge():
-    ordered("`git diff --quiet origin/main <approved lower head>`", "`git merge -s ours origin/main`")
+    ordered("`git diff --quiet origin/main <expected main>`", "`git merge -s ours origin/main`")
     ordered("`git diff --quiet <mergeCommit> <its approved head>`", "`git merge -s ours <mergeCommit>`")
     assert section().count("merge -s ours") == 2
 
@@ -88,3 +88,12 @@ def test_ac1_refinery_and_worker_text_match():
 def test_ac3_top_restack_merges_the_close_branch_before_pushing():
     ordered("merge the head below", "`git merge origin/sr/close-<milestone>`",
             "`git push origin HEAD:refs/heads/<branch>`")
+
+
+def test_ac7_expected_main_is_the_last_merge_under_this_approval_else_the_noted_sha():
+    has("**Expected main**", "merged since that note", "noted `main` sha")
+
+
+def test_ac9_partial_merge_rerun_restacks_and_checks_instead_of_syncing():
+    has("after a partial merge", "run all checks at the top head",
+        "the Gate alone decides")

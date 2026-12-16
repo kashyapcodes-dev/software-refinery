@@ -103,11 +103,13 @@ move the cut (join the groups). Conflict later: block.
 `PR | group | door | depends on` on the spec issue.
 
 ### Gate
-Ask once: one "Awaiting Human" note listing every PR with its head sha, plus the `main` sha. The approval
-is current only if each unmerged head has the approved tree, `sr/<key>` is in the top head, and `main` is
-the approved sha (nothing merged yet) or has the tree of the last merged approved head. Anything else (a
-changed branch, outside work on `main`): approval is void; sync, restack, ask again. No new word since the
-note: stay blocked, change nothing.
+Ask once: one "Awaiting Human" note listing every PR with its head sha (merged ones marked), plus the `main`
+sha. **Expected main** = the approved head of the last PR merged since that note (open in it, MERGED now);
+none → the noted `main` sha. The approval is current only if each unmerged head has the approved tree,
+`sr/<key>` is in the top head, and `git diff --quiet origin/main <expected main>`. Anything else (a changed
+branch, outside work on `main`): approval is void; restack, ask again. Nothing merged yet: Sync with main
+first; after a partial merge the restack brings `main` in: run all checks at the top head, red → block
+"Awaiting Human". No new word since the note: stay blocked, change nothing.
 
 Restack after a partial merge: at each unmerged branch, first require
 `git diff --quiet <mergeCommit> <its approved head>` for the last merged PR (else block), then immediately
@@ -115,7 +117,7 @@ Restack after a partial merge: at each unmerged branch, first require
 
 ### Merge
 After APPROVED, lowest unmerged first. For each PR:
-1. Not the bottom one: `git fetch origin`, require `git diff --quiet origin/main <approved lower head>`
+1. Not the bottom one: `git fetch origin`, require `git diff --quiet origin/main <expected main>`
    (else block). Then immediately, at this head in the stack worktree, `git merge -s ours origin/main` and
    push `HEAD:<branch>` (tree unchanged; the PR shows only its group).
 2. `gh pr edit <pr> --base main`, re-read with `gh pr view <pr> --json baseRefName`; base is not `main` →
@@ -126,7 +128,7 @@ After APPROVED, lowest unmerged first. For each PR:
 
 ### Rerun and finish
 A rerun first runs `gh pr list --state all --json number,headRefName,state,headRefOid,mergeCommit` and keeps
-heads starting `sr/close-<milestone>-`. Any stack PR MERGED: skip the sync and steps 1-4, check the Gate,
+heads starting `sr/close-<milestone>-`. Any stack PR MERGED: skip the sync and steps 1-4 (the Gate alone decides),
 continue from the lowest unmerged; a code change request then blocks.
 
 No tag, issue close or worktree removal until every stack PR is MERGED. Then: `main` == `origin/main` and

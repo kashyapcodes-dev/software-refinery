@@ -143,3 +143,20 @@ def test_ac3_close_branch_edit_reaches_top_and_pushes_fast_forward(repo):
     repo.git("fetch", "-q", "origin")
     assert repo.same(f"origin/{B2}", f"origin/{TOP}")
     assert "devlog" in repo.changed(B2)
+
+
+def test_ac9_reapproval_after_outside_work_lets_the_next_pr_merge(repo):
+    squashed = repo.push_main(squash=B1)
+    repo.push_main("foreign", "x\n")
+    repo.restack(f"origin/{B2}", None, B2, merged=squashed)
+    noted = repo.git("rev-parse", "origin/main")
+    assert not repo.same("origin/main", f"origin/{B1}")
+    repo.git("fetch", "-q", "origin")
+    assert repo.same("origin/main", noted)
+    repo.git("checkout", "-q", "--detach", f"origin/{B2}")
+    head = repo.git("rev-parse", "HEAD")
+    repo.git("merge", "-q", "-s", "ours", "--no-edit", "origin/main")
+    assert repo.git("rev-parse", "HEAD") == head
+    repo.push_main(squash=B2)
+    repo.git("fetch", "-q", "origin")
+    assert repo.same("origin/main", head)
