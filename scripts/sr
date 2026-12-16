@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Refinery helpers, run from anywhere inside the target repo.
+
+    sr worktree create <id> [start=main]   print the path of <id>'s worktree
+    sr worktree remove <id>                delete it and its branch, if landed
+
+Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
+Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
+"""
+import argparse, re, subprocess, sys
+from pathlib import Path
+
+
+class Refused(Exception):
+    """The command changed nothing it was asked to protect; the message says why."""
+
+
+def git(repo, *args):
+    """Run git in `repo` and return its stdout; raise Refused if git fails."""
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if r.returncode:
+        raise Refused(r.stderr.strip() or f"git {args[0]} failed: {r.stdout.strip()}")
+    return r.stdout.rstrip("\n")
+
+
+def worktrees():
+    """Prune stale registrations, then list (path, branch ref or None); main first."""
+    git(".", "worktree", "prune")
+    found = []
+    for record in git(".", "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        fields = dict(f.partition(" ")[::2] for f in record.split("\0") if f)
+        if fields:
+            found.append((Path(fields["worktree"]), fields.get("branch")))
+    return found
+
+
+def branch_sha(repo, ref):
+    """Commit that `ref` points to, or None if there is no such branch."""
+    return git(repo, "for-each-ref", "--format=%(objectname)", ref) or None
+
+
+def create(name, start):
+    """Return the worktree for `name`, making it (and its branch) only if missing."""
+    (main, _), *others = worktrees()
+    ref = f"refs/heads/sr/{name}"
+    for path, branch in others:
+        if branch == ref:
+            return path
+    path = Path(f"{main}-wt") / name
+    # Checked here because `git worktree add -b` can leave the branch behind on failure.
+    if path.exists() and (not path.is_dir() or any(path.iterdir())):
+        raise Refused(f"{path} exists and is not the worktree of sr/{name}")
+    if branch_sha(main, ref):
+        git(main, "worktree", "add", str(path), f"sr/{name}")
+    else:
+        sha = git(main, "rev-parse", "--verify", "--end-of-options", f"{start}^{{commit}}")
+        git(main, "worktree", "add", "-b", f"sr/{name}", str(path), sha)
+    return path
+
+
+def remove(name):
+    """Delete `name`'s worktree and branch; raise Refused if anything would be lost."""
+    (main, main_branch), *others = worktrees()
+    ref = f"refs/heads/sr/{name}"
+    path = Path(f"{main}-wt") / name
+    tree = next((t for t in others if t[1] == ref or t[0] == path), None)
+    sha = branch_sha(main, ref)
+
+    def keep(reason):
+        raise Refused(f"sr/{name} kept: {reason}")
+
+    if main_branch == ref:
+        keep("checked out in the main checkout")
+    if tree:
+        path, branch = tree
+        if git(path, "status", "--porcelain", "--untracked-files=all"):
+            keep(f"uncommitted files in {path}")
+        if (path / ".refinery").exists():
+            keep(f"{path}/.refinery is git-ignored and would be deleted")
+        if branch != ref:
+            keep(f"{path} is not on branch sr/{name}")
+    if sha:
+        # "Landed" = merging the branch would not change main. Covers ancestor and
+        # squash merges, and rejects work that was later reverted.
+        try:
+            merged = git(main, "merge-tree", "--write-tree", "refs/heads/main", sha)
+        except Refused as e:
+            keep(f"cannot merge cleanly into main\n{e}")
+        if merged != git(main, "rev-parse", "refs/heads/main^{tree}"):
+            keep("it has work that is not on main")
+    if tree:
+        git(main, "worktree", "remove", str(path))
+    if sha:
+        git(main, "update-ref", "-d", ref, sha)  # fails if the branch moved meanwhile
+
+
+def worktree_id(value):
+    """argparse type: an id that is safe as both a directory and a branch name."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value):
+        raise argparse.ArgumentTypeError(f"invalid id: {value!r}")
+    return value
+
+
+def main():
+    """Parse the command line and exit with the documented status."""
+    parser = argparse.ArgumentParser(prog="sr", description="Refinery helpers.")
+    groups = parser.add_subparsers(dest="group", required=True)
+    actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
+    for action in ("create", "remove"):
+        command = actions.add_parser(action)
+        command.add_argument("id", type=worktree_id)
+        if action == "create":
+            command.add_argument("start", nargs="?", default="main")
+    args = parser.parse_args()
+    try:
+        if args.action == "create":
+            print(create(args.id, args.start))
+        else:
+            remove(args.id)
+    except Refused as e:
+        sys.exit(f"sr: {e}")
+
+
+if __name__ == "__main__":
+    main()
