@@ -1,7 +1,7 @@
 ---
 name: refinery
 description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build ⇄ review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
-version: 0.3.0
+version: 0.4.0
 metadata:
   hermes:
     tags: [sdlc, orchestration, software-refinery]
@@ -20,21 +20,21 @@ One worker run per step, prompt = REPO, spec key, task id, what to do.
   Trace tags: prefix the command with `CC_LANGFUSE_TRACE_TAGS="refinery,stage:<skill>,spec:<issue or slug>,task:<id>"` (drop `task:` when there is none). Agent-tool subagents can't be tagged this way.
 - Hermes `hermes -p sr-<role> ...` profiles run a local model that may be down ("Connection error", and `-m` does not reroute). Don't use them unless Human asks; on that failure switch to Claude Code at once and tell Human, instead of retrying or waiting on a question.
 - Headless workers can't answer permission prompts, so a denied command ends in `BLOCKED`. Pre-grant what the step needs:
-  `--add-dir <REPO>-wt` for worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
-- Writes under `.git/` and `/tmp` are refused headless. Keep the landing lock in `.refinery/` and scratch or Tasks-comment temp files in `.refinery/<key>/`; tell workers so in the prompt.
-- A reviewer that approves but ends `BLOCKED` on tooling: fix the cause (skill path, permission), commit it, re-dispatch the reviewer to land. Don't land its work yourself.
+  `--add-dir <REPO>-wt` for worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for the coder's merge. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
+- Writes under `.git/` and `/tmp` are refused headless. Keep the merge lock in `.refinery/` and scratch or Tasks-comment temp files in `.refinery/<key>/`; tell workers so in the prompt.
+- A coder that is green but ends `BLOCKED` on tooling: fix the cause (skill path, permission), commit it, re-dispatch the coder to merge. Don't merge its work yourself.
 - Missing Python deps (e.g. yaml for existing tests): install into `<REPO>/.refinery/venv` with `uv pip install --python .refinery/venv/bin/python <pkg>` and launch the worker with `PATH=<REPO>/.refinery/venv/bin:$PATH`. Don't ask Human; the venv is git-excluded.
 - A worker's `BLOCKED` for a tooling/permission reason is yours to fix and re-dispatch (it picks up from the tracker note); only gates ("Awaiting Human") wait on Human.
 Read the last line of the reply, check it against the tracker, dispatch the next step.
-**Auto-advance:** never ask Human "want me to start X?". When a gate clears (Human's APPROVED), dispatch the next worker in the same turn: Gate 1 → sr-architect (`design-plan`); Gate 2 → ready tasks to sr-coder; a task in `review` → sr-reviewer; all tasks done → sr-qa; QA green → sr-release. Stop only at an open gate ("Awaiting Human"), a real blocker, or when nothing is ready. Same applies to any worker (e.g. sr-pm after approval) finishing its step: hand off, don't ask. Run
+**Auto-advance:** never ask Human "want me to start X?". When a gate clears (Human's APPROVED), dispatch the next worker in the same turn: Gate 1 → sr-architect (`design-plan`); Gate 2 → ready tasks to sr-coder; all tasks done → sr-reviewer (one review of the milestone; again whenever `sr/<key>` has moved past `reviewed:` in `.refinery/<key>/review.md`; bug tasks go to sr-coder); review passed → sr-qa; QA green → sr-release. Stop only at an open gate ("Awaiting Human"), a real blocker, or when nothing is ready. Same applies to any worker (e.g. sr-pm after approval) finishing its step: hand off, don't ask. Run
 ready tasks in parallel only if independent.
 
-### Parallel waves and landing
+### Parallel waves and merging
 - Run a wave as one background `terminal` job (`background=true, notify=true`) containing a subshell loop; never `nohup`/`&`/`disown` wrappers (the terminal rejects them). Loop over `T2:branch` pairs and split with `${pair%%:*}` / `${pair#*:}`; `set -- $str` with spaces mangles `$1` and the log redirect.
-- Coders in a wave can't safely edit the shared Tasks comment; they leave `state:` alone. The reviewer sets `review`/`done`/`changes` when it lands or rejects; verify the comment after the wave.
-- Review parallel branches **sequentially**, each rebased on what already landed. Expect `CHANGES` when an earlier task's check changes overall exit codes and a later task's tests asserted `exit 0`; fixtures need to satisfy all checks or tests should assert the specific check's status. Send back to the coder, then re-review.
-- Verify landing from `git log main` and the tracker, not from a reviewer's prose; a note can claim a task landed that didn't.
-- Before dispatching a wave, `git status` the main checkout: uncommitted skill edits there block landing ("main checkout is dirty"); commit or ask.
+- Coders in a wave change the shared Tasks comment's states only through `sr task state` and `sr land` (both locked), never by hand. Verify the comment after the wave.
+- `sr land` takes merges one at a time. A later coder that hits a conflict or red check rebases on `sr/<key>`, fixes and reruns; fixtures need to satisfy all checks or tests should assert the specific check's status.
+- Verify merges from `git log sr/<key>` and the tracker, not from a worker's prose; a note can claim a task merged that didn't.
+- Before dispatching a wave, `git status` the main checkout: uncommitted skill edits there can block Gate 3 ("main checkout is dirty"); commit or ask.
 
 ## Where writes go
 You and every worker: create or reuse a worktree before writing anything for a spec, issue or
@@ -43,8 +43,9 @@ feature (see `tracker`), or write in that spec's `.refinery/<key>/`. Never edit 
 ## The loop (trunk-based) and Human's gates
 ```
 idea ─► Spec (sr-pm) ─[GATE 1]─► Plan (sr-architect) ─[GATE 2]─► task graph
-  each task: branch from main ─► sr-coder ⇄ sr-reviewer ─► squash commit on main (no push)
-  all tasks done ─► QA on main (sr-qa; failures → bug tasks, then QA again)
+  each task: branch from sr/<key> ─► sr-coder ─► green checks ─► squash merge into sr/<key> (no push)
+  all tasks done ─► one review (sr-reviewer) ─► QA on sr/<key> (sr-qa)
+  (review or QA failures → bug tasks, merged the same way, then re-review and QA again)
   ─► Close (sr-release: devlog, spec status, PR) ─[GATE 3]─► PR merged to main + tag
 ```
 Only sr-release publishes: release branch → PR → merge on Gate 3. No other agent pushes; nobody pushes to main directly; no deploys. Gates and approvals: see `tracker`.
@@ -64,7 +65,7 @@ For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
 
 ## Status ("refinery status")
 Read each project's tracker. One line per project:
-`<slug> · <milestone> · done/doing/todo/blocked · main @ <short sha> · oldest blocker`.
+`<slug> · <milestone> · done/doing/todo/blocked · sr/<key> @ <short sha> · oldest blocker`.
 Then **one** next action: open gates first, then review loops that are stuck, then nothing.
 
 ## Approve / request changes
@@ -74,7 +75,7 @@ Then **one** next action: open gates first, then review loops that are stuck, th
 
 ## Slack status
 If `send_message` is available, post to `slack` (home channel), one line per event: new project or task load,
-gate opened, approval, task landed on main (from the reviewer's reply), QA result,
+gate opened, approval, task merged (from the coder's reply), review result, QA result,
 milestone closed. Format: `🏭 <slug> · <event> · <id> · <next>`.
 
 ## Orchestrator guardrails (learned from traces)
