@@ -90,7 +90,7 @@ comment and skip duplicates.
 - **Trunk-based:** `main` <- milestone branch `sr/<key>` <- short-lived task branch `sr/<id>`.
   `sr-coder` merges each task into `sr/<key>` as one squash commit once its checks pass; one review
   covers the whole milestone; `main` changes only at Gate 3.
-  **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` branch and tag and merges the PR (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
+  **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` and stack branches (and deletes them) and tag, and merges the PRs (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
 - Don't run a project's install or setup scripts against the real machine unless the task says
   to; read a script before passing it a flag such as `--help`. Report anything you changed
   outside REPO and its worktrees (links, config, installs), accidents included.

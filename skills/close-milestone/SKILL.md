@@ -53,15 +53,16 @@ that result. Run `git -C <REPO> fetch origin`, then
      what wasn't verifiable locally.
    - Run all checks.
 4. **Open the PR** (large with two or more groups: push as here, then Stacked PRs). Branch `sr/close-<milestone>` must contain `sr/<key>` and `main` plus the
-   close commit (a PR already open: just push). `git push -u origin sr/close-<milestone>` (the only branch release pushes), then
+   close commit (a PR already open: just push). `git push -u origin sr/close-<milestone>`, then
    `gh pr create --base main --head sr/close-<milestone> --title "docs(<milestone>): close <milestone>"` with
    release notes as body. Never push to `main`. Note a summary and the PR URL, then block
    "Awaiting Human: approve closing <milestone> (PR <url>)". Stop.
 5. A stack merges by Stacked PRs' Merge, then does what follows the merge here. After APPROVED, sync with main again; if it moved, the approval is void: sync and end
-   `DONE` (step 2 sees the stale head on the next run). Else pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
+   `DONE` (step 2 sees the stale head on the next run). Else, if `gh pr view <pr> --json baseRefName` shows the base is not `main` → block. Pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
    '[.allow_merge_commit,.allow_rebase_merge,.allow_squash_merge]'`; `gh pr merge <pr>` with the first
    allowed of `--merge`, `--rebase` (both keep task commits), `--squash`; with a sync merge on the branch
-   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`. `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
+   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`; no allowed method fits → block "Awaiting Human: allow squash or merge commits
+   (PR <url>)". `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
    main. Tag the merged `origin/main` `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
    If `--ff-only` refuses (local main had commits of its own and the PR was rebase- or squash-merged):
    confirm `git diff main origin/main` is empty, tag a backup, then `git reset --mixed origin/main`
@@ -84,7 +85,8 @@ that result. Run `git -C <REPO> fetch origin`, then
   persisted state, new dependencies, external APIs, process rules others follow); two-way = revertable
   without fallout (internals, tests, docs, refactors). Unsure = one-way.
 
-Stack only when large and there are at least two groups. Otherwise: one PR, as in step 4.
+Stack only when large, there are at least two groups and the repo allows squash or merge commits (step 5's
+query; upper branches carry merge commits, so rebase alone cannot merge them). Otherwise: one PR, as in step 4.
 
 ### Split and restack
 One PR per group, in commit order, branch `sr/close-<milestone>-<n>-<slug>`; the first is based on `main`,
@@ -98,7 +100,7 @@ then `git push origin HEAD:refs/heads/<branch>` (fast-forward; never force). Pus
 the head below. Require `git diff --quiet <top head> origin/sr/close-<milestone>`. Conflict while creating:
 move the cut (join the groups). Conflict later: block.
 
-`gh pr create --base <branch below or main> --head <branch>` each. Body starts with `Door: one-way` or
+`gh pr create --base <branch below or main> --head <branch> --title <title> --body <body>` each. Body starts with `Door: one-way` or
 `Door: two-way` plus one line why, then what it covers, then `Depends on: #<pr>|none`. Put a table
 `PR | group | door | depends on` on the spec issue.
 
@@ -123,12 +125,12 @@ After APPROVED, lowest unmerged first. For each PR:
 2. `gh pr edit <pr> --base main`, re-read with `gh pr view <pr> --json baseRefName`; base is not `main` →
    do not merge; block.
 3. `gh pr merge <pr> --match-head-commit <sha>` with an allowed method (the `allow_merge_commit` query in
-   step 5): `--rebase`, else `--squash`; a branch with a merge commit is never rebased (`--squash`).
-   `--merge` only if it is the sole method allowed.
+   step 5): `--rebase`, else `--squash`, else `--merge`; a branch with a merge commit is never rebased.
+   None fits → block "Awaiting Human".
 
 ### Rerun and finish
-A rerun first runs `gh pr list --state all --json number,headRefName,state,headRefOid,mergeCommit` and keeps
-heads starting `sr/close-<milestone>-`. Any stack PR MERGED: skip the sync and steps 1-4 (the Gate alone decides),
+A rerun first runs `gh pr list --state all --json number,headRefName,state,headRefOid,mergeCommit --limit 200`
+and keeps heads starting `sr/close-<milestone>-<n>-` (`<n>` a number). Any stack PR MERGED: skip the sync and steps 1-4 (the Gate alone decides),
 continue from the lowest unmerged; a code change request then blocks.
 
 No tag, issue close or worktree removal until every stack PR is MERGED. Then: `main` == `origin/main` and

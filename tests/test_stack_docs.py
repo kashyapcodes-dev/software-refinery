@@ -97,3 +97,21 @@ def test_ac7_expected_main_is_the_last_merge_under_this_approval_else_the_noted_
 def test_ac9_partial_merge_rerun_restacks_and_checks_instead_of_syncing():
     has("after a partial merge", "run all checks at the top head",
         "the Gate alone decides")
+
+
+def test_ac6_no_stack_without_squash_or_merge_commits():
+    has("allows squash or merge commits", "Otherwise: one PR, as in step 4")
+    has("else `--merge`", text=skill("close-milestone"))
+
+
+def test_ac6_no_usable_method_blocks_for_human():
+    has("no allowed method fits", "Awaiting Human", text=skill("close-milestone"))
+
+
+def test_ac8_single_pr_path_also_requires_base_main():
+    step5 = skill("close-milestone").split("A stack merges by", 1)[1].split("## Stacked PRs")[0]
+    has("base is not `main`", text=step5)
+
+
+def test_ac9_rerun_matches_only_this_milestones_numbered_branches():
+    has("`sr/close-<milestone>-<n>-`", "--limit 200")
