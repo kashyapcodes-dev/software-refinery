@@ -168,3 +168,26 @@ def test_26_close_rerun_after_merge_skips_sync_and_closed_keys_take_no_tasks():
 def test_26_qa_checks_the_milestone_branch_exists_first():
     text = skill("qa-verify")
     assert text.index("No `sr/<key>`") < text.index("rev-parse sr/<key>")
+
+
+PIPED = ("set -o pipefail; python3 -m pytest -q 2>&1 | "
+         "grep -E '^(FAILED|ERROR|E )|[0-9]+ (passed|failed|errors?)'")
+
+
+def test_25_ac1_one_task_runs_read_only_their_task():
+    has("skills/tracker/SKILL.md", "`sr task show <id>` (full path below)",
+        "Never read the whole Tasks comment or all issue comments", "`.refinery/<key>/spec.md`",
+        "architect, reviewer, QA")
+    text = skill("tracker")
+    assert "Read the task, its notes, the spec" not in text
+    assert "Before adding a task, read the Tasks\ncomment" not in text
+
+
+def test_25_ac3_test_output_is_pass_fail_plus_failing_lines():
+    has("skills/tracker/SKILL.md", "pass/fail plus failing lines only", PIPED,
+        "failures-only flags", "tail -30", "sr check")
+
+
+@pytest.mark.parametrize("name", ["implement-task", "review-task", "qa-verify", "close-milestone"])
+def test_25_ac3_skills_that_run_tests_point_at_the_rule(name):
+    assert "`tracker`'s test-output rule" in skill(name)

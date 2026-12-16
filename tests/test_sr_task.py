@@ -158,6 +158,20 @@ class TestTask:
         for unwanted in ("### T2 second", "other task", "beta", "thirteen"):
             assert unwanted not in out, unwanted
 
+    def test_25_ac2_blank_line_keeps_the_indented_rest_of_an_ac(self):
+        spec = ("<!-- sr:spec -->\n- AC-1: alpha\n\n  second paragraph\n\n- AC-2: beta\n\n"
+                "  not covered\n\n- AC-3: gamma\n\nUnindented prose.\n")
+        self.issue(comment(1, spec), comment(2, TASKS))
+        out = self.sr("show", "24-T1").stdout
+        assert out.rstrip("\n").endswith(
+            "Acceptance criteria:\n- AC-1: alpha\n\n  second paragraph\n- AC-3: gamma")
+
+    def test_25_ac2_covered_ac_with_no_line_is_reported(self):
+        self.issue(comment(1, "<!-- sr:spec -->\n- AC-1: alpha\n"), comment(2, TASKS))
+        out = self.sr("show", "24-T1")
+        assert out.returncode == 0, out.stderr
+        assert "- AC-1: alpha\nAC-3: not found, read .refinery/24/spec.md" in out.stdout
+
     def test_ac1_spec_falls_back_to_owner_issue_body(self):
         self.issue(comment(2, TASKS), body="- AC-1: from body")
         assert "from body" in self.ok("show", "24-T1")

@@ -1,7 +1,7 @@
 ---
 name: implement-task
 description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch in its own worktree, runs the task's done-when checks and, when green, merges it into the milestone branch. Handles bug tasks. Never touches main or pushes.
-version: 0.5.0
+version: 0.5.1
 metadata:
   hermes:
     tags: [sdlc, tdd, git, trunk-based]
@@ -24,7 +24,7 @@ metadata:
    failure. Install dependencies in the worktree (`pnpm install` or the repo's equivalent).
 3. **Test first.** Write the failing test for each AC the task covers (named with the AC id
    when the spec has ids). Run it and confirm it fails for the right reason. Then write the
-   smallest change that passes. Config-only tasks still need a check that proves the config works.
+   smallest change that passes. Run tests per `tracker`'s test-output rule. Config-only tasks still need a check that proves the config works.
 4. **Current docs, not memory,** for any tool or library config. Note the versions you used.
 5. **Before merging:** commit, then `git -C <worktree> rebase sr/<key>`, the milestone branch
    (`rebase main` only if there is no `sr/<key>`: a milestone begun on main). A conflict in a

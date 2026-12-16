@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.4.1
+version: 0.4.2
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -78,13 +78,24 @@ never overwrite it with a new spec.
 
 Task block: title, `commit:` message, `depends_on:` (task ids like `T1`), `covers:` AC ids,
 `do:`, `done_when:` commands, `state:`. A task is ready when everything in `depends_on` is
-done. Create missing labels with `gh label create`. Before adding a task, read the Tasks
-comment and skip duplicates.
+done. Create missing labels with `gh label create`. Only those adding blocks or judging a whole
+milestone (architect, reviewer, QA) read the whole Tasks comment; before adding a task, they read
+it and skip duplicates.
 
 ## Every worker run
-- Your prompt names REPO (absolute path) and the task id. Read the task, its notes, the spec
-  and the repo's CLAUDE.md/AGENTS.md; repo rules win where stricter. Missing information:
-  block, don't guess.
+- Your prompt names REPO (absolute path) and the task id. Read the task and the repo's
+  CLAUDE.md/AGENTS.md; repo rules win where stricter. Missing information: block, don't guess.
+- A run for one task on a github tracker gets it with `sr task show <id>` (full path below): the
+  block, its notes and covered ACs. Never read the whole Tasks comment or all issue comments;
+  other spec context is in `.refinery/<key>/spec.md`. `tracker: local`: read the task, its notes
+  and the spec in `.refinery/<key>/spec.md`.
+- Test output: report pass/fail plus failing lines only. `sr check` already does, so prefer it
+  where it covers the run. Other test runs, in the worktree:
+  ```
+  set -o pipefail; python3 -m pytest -q 2>&1 | grep -E '^(FAILED|ERROR|E )|[0-9]+ (passed|failed|errors?)'
+  ```
+  Other runners: their failures-only flags or a like filter. Nonzero exit and no matching line:
+  rerun ending `2>&1 | tail -30`. To debug, rerun just the failing test unfiltered.
 - Write only in your worktree (`<REPO>-wt/<id>`) or your spec's `.refinery/<key>/`. `.refinery/` is
   local state (git-excluded), lives only in REPO, never committed.
 - **Trunk-based:** `main` <- milestone branch `sr/<key>` <- short-lived task branch `sr/<id>`.

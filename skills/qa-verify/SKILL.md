@@ -1,7 +1,7 @@
 ---
 name: qa-verify
 description: sr-qa skill. Once the milestone review passes, verifies the milestone branch against every acceptance criterion in the spec with recorded evidence, including the spec's demo end state from a fresh clone; failures become bug tasks plus a retest task.
-version: 0.4.0
+version: 0.4.1
 metadata:
   hermes:
     tags: [sdlc, qa, testing]
@@ -19,7 +19,7 @@ Else start only when `.refinery/<key>/review.md` says `pass` and its `reviewed:`
 `git -C <REPO> rev-parse sr/<key>`; else block "review not current".
 
 1. Fresh clone of the milestone branch: `git clone -b sr/<key> REPO "$(mktemp -d)/qa"`.
-   Follow the README or CLAUDE.md commands exactly as written. Docs that don't work are a bug.
+   Follow the README or CLAUDE.md commands as written (test output per `tracker`'s test-output rule). Docs that don't work are a bug.
 2. For **each** AC id in the spec, run the check
    that proves it and record the command plus the key output. Add one nasty case per
    behaviour AC. Things that can't be checked locally (like CI running on GitHub) are
