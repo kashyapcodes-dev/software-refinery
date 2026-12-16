@@ -337,15 +337,24 @@ class Task:
         notes = [b.rstrip() for _, b in comments if b.startswith((f"{self.id} ·", f"{self.number} ·"))]
         spec = next((b for _, b in comments if b.split("\n")[0].rstrip("\r") == SPEC_MARK), body)
         covered = set(re.findall(r"AC-\d+", block.value("covers")))
-        acs, taking = [], False
+        acs, blanks, found, taking = [], [], set(), False
         for _, line in unfenced((spec or "").splitlines()):
+            if not line.strip():
+                blanks.append(line)  # kept only if the same AC goes on after it
+                continue
             item = re.match(r"\s*[-*]\s+\**(AC-\d+)\b", line)
             if item:
                 taking = item[1] in covered
+                blanks = []
             elif not line.startswith((" ", "\t")):
                 taking = False
             if taking:
-                acs.append(line)
+                found.update(item.groups() if item else ())
+                acs += [*blanks, line]
+            blanks = []
+        key = self.id.rsplit("-", 1)[0]
+        acs += [f"{ac}: not found, read .refinery/{key}/spec.md"
+                for ac in sorted(covered - found, key=lambda ac: int(ac[3:]))]
         parts = [block.text()]
         if notes:
             parts.append("\n".join(["Notes:", *notes]))

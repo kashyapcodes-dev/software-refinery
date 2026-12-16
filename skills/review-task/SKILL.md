@@ -1,7 +1,7 @@
 ---
 name: review-task
 description: sr-reviewer skill. Once every task of a milestone is merged, reviews the whole milestone branch cold against the spec, tests, security, scope and clarity; blocker and major findings become bug tasks, minor ones are recorded. Re-reviews cover only new changes. Never merges.
-version: 0.5.1
+version: 0.5.2
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
@@ -28,7 +28,7 @@ Then run in the milestone worktree:
    `git -C <REPO> log --first-parent --remerge-diff -p <reviewed>..sr/<key>` (a merge from main
    shows just its conflict resolutions), and check that earlier findings are fixed. Either way run
    every check yourself in the milestone worktree: each `.sr-checks` line and each task's
-   `done_when`. A red check is a blocker. Afterwards leave the milestone worktree clean
+   `done_when` (output per `tracker`'s test-output rule). A red check is a blocker. Afterwards leave the milestone worktree clean
    (`git -C <path> status --porcelain` empty; move stray files to `.refinery/<key>/`), else
    `sr land` refuses bug-task merges.
 3. **Check, in this order:**

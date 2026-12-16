@@ -1,7 +1,7 @@
 ---
 name: close-milestone
 description: Use when QA passed. Closes a milestone via PR, Gate 3, tag.
-version: 0.5.0
+version: 0.5.1
 metadata:
   hermes:
     tags: [sdlc, release, devlog, trunk-based]
@@ -12,6 +12,7 @@ metadata:
 Build the close branch in a worktree; the main checkout only fast-forwards (except the recovery in
 step 5). QA and release files live in the spec's `.refinery/<key>/`. No `sr/<key>` → the milestone
 began on main: block "Awaiting Human: <key> began on main; finish it the old way".
+Wherever this skill runs checks by hand, report them per `tracker`'s test-output rule.
 
 A rerun whose close PR is MERGED (`gh pr view sr/close-<milestone> --json state`) skips the sync and
 steps 1-4: go to step 5 and do only what follows the merge. A stack reruns per Stacked PRs.
