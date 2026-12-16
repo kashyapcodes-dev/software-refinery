@@ -356,5 +356,103 @@ class TestVagueNames(Case):
         self.assertEqual(self.result(script=script)[1]["vague_names"]["status"], "pass")
 
 
+class TestLinters(Case):
+    """T4: ruff/eslint delegation, driven by fake binaries on PATH."""
+
+    def shim(self, name, stdout, code=0, log=None):
+        d = self.root.parent / "bin"
+        d.mkdir(exist_ok=True)
+        f = d / name
+        count = f"open({str(log)!r}, 'a').write('x')\n" if log else ""
+        f.write_text(f"#!{sys.executable}\nimport sys\n{count}sys.stdout.write({stdout!r})\nsys.exit({code})\n")
+        f.chmod(0o755)
+
+    def run_checks(self, base="HEAD", script=None):
+        git(self.root, "add", "-A")
+        env = dict(os.environ, PATH=str(self.root.parent / "bin") + os.pathsep + os.environ["PATH"])
+        return subprocess.run([sys.executable, str(script or self.script), "--base", base],
+                              cwd=self.root, capture_output=True, text=True, timeout=60, env=env)
+
+    def ruff_out(self, *findings):
+        return json.dumps([{"code": c, "filename": str(self.root / f), "location": {"row": r, "column": 1},
+                            "message": "m"} for c, f, r in findings])
+
+    def eslint_out(self, *findings):
+        return json.dumps([{"filePath": str(self.root / f), "messages": [{"ruleId": rule, "line": r}]}
+                           for rule, f, r in findings])
+
+    def test_ac3_ruff_configured_maps_findings(self):
+        self.write("pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+        self.write("a.py", "x = 1\ny = 2\n")
+        self.shim("ruff", self.ruff_out(("ERA001", "a.py", 2)))
+        code, out = self.result()
+        self.assertEqual(out["commented_out_code"], {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"})
+        self.assertEqual(code, 1)
+
+    def test_ac3_ruff_prefix_rule_and_clean_pass(self):
+        self.write("ruff.toml", "")
+        self.write("a.py", "x = 1\n")
+        self.shim("ruff", self.ruff_out(("TRY003", "a.py", 1)))
+        _, out = self.result()
+        self.assertEqual(out["new_exceptions"]["status"], "warn")  # AC-7 cap still applies
+        self.assertEqual(out["new_exceptions"]["via"], "ruff")
+        self.assertEqual(out["layer_contracts"], {"status": "pass", "evidence": [], "via": "ruff"})
+
+    def test_ac3_eslint_configured_maps_findings(self):
+        self.write("eslint.config.js", "export default [];\n")
+        self.write("a.ts", "const a = 1;\nconst b = 2;\n")
+        self.shim("eslint", self.eslint_out(("id-denylist", "a.ts", 2)))
+        _, out = self.result()
+        self.assertEqual(out["vague_names"], {"status": "fail", "evidence": ["a.ts:2"], "via": "eslint"})
+
+    def test_ac3_unconfigured_uses_builtin_or_na(self):
+        self.write("a.py", "x = 1  # hack\n")
+        self.shim("ruff", self.ruff_out(("ERA001", "a.py", 1)))  # on PATH, project has no ruff config
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
+        self.assertEqual(out["commented_out_code"]["status"], "na")
+        self.assertTrue(out["commented_out_code"]["reason"])
+
+    def test_ac3_crash_and_garbage_fall_back(self):
+        self.write("ruff.toml", "")
+        self.write("a.py", "x = 1  # hack\n")
+        for stdout, code in (("", 2), ("not json", 0), ('{"a": 1}', 0)):
+            self.shim("ruff", stdout, code)
+            c, out = self.result()
+            self.assertEqual(out["commented_out_code"]["status"], "na", stdout)
+            self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:1"]})
+            self.assertEqual(c, 1)
+
+    def test_ac3_missing_binary_falls_back(self):
+        self.write("ruff.toml", "")
+        self.write("a.py", "x = 1\n")
+        _, out = self.result()
+        self.assertEqual(out["commented_out_code"]["status"], "na")
+
+    def test_ac3_findings_off_added_lines_dropped(self):
+        self.write("a.py", "old = 1\n")
+        self.commit("legacy")
+        self.write("a.py", "old = 1\nnew = 2\n")
+        self.write("ruff.toml", "")
+        self.shim("ruff", self.ruff_out(("ERA001", "a.py", 1), ("ERA001", "other.py", 1)))
+        _, out = self.result()
+        self.assertEqual(out["commented_out_code"]["status"], "pass")
+
+    def test_ac4_linter_findings_still_need_no_url(self):
+        self.write("ruff.toml", "")
+        self.write("a.py", "# TODO https://github.com/o/r/issues/1\n# TODO later\n")
+        self.shim("ruff", self.ruff_out(("TD003", "a.py", 1), ("FIX002", "a.py", 2)))
+        _, out = self.result()
+        self.assertEqual(out["workaround_comments"], {"status": "fail", "evidence": ["a.py:2"], "via": "ruff"})
+
+    def test_ac3_linter_runs_once_per_tool(self):
+        self.write("ruff.toml", "")
+        self.write("a.py", "x = 1\n")
+        log = self.root.parent / "calls"
+        self.shim("ruff", "[]", log=log)
+        self.result()
+        self.assertEqual(log.read_text(), "x")
+
+
 if __name__ == "__main__":
     unittest.main()

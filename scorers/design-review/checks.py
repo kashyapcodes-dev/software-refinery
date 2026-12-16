@@ -12,6 +12,7 @@ import argparse
 import ast
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -83,6 +84,7 @@ class Context:
 
     def __init__(self, added, config, root):
         self.added, self.config, self.root = added, config, root
+        self.linter_runs = {}  # tool -> findings or None; each linter runs at most once
 
     def code_lines(self):
         """Added (path, line_no, text) in Python or TypeScript files."""
@@ -297,6 +299,104 @@ CHECKS = {
 }
 
 
+# --- Delegation to the project's own linters -------------------------------------------------
+LINTER_TIMEOUT = 60  # seconds per tool run
+LINTER_SUFFIXES = {"ruff": {".py"}, "eslint": {".ts", ".tsx", ".mts", ".cts"}}
+RUFF_CONFIGS = ("ruff.toml", ".ruff.toml")
+ESLINT_CONFIGS = ("eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts",
+                  ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json",
+                  ".eslintrc.yaml", ".eslintrc.yml")
+
+
+def linter_configured(tool, root):
+    """True when the project itself configures `tool` (we never impose a config)."""
+    def mentions(name, marker):
+        f = root / name
+        return f.is_file() and marker in f.read_text(errors="replace")
+    if tool == "ruff":
+        return any((root / n).is_file() for n in RUFF_CONFIGS) or mentions("pyproject.toml", "[tool.ruff")
+    return any((root / n).is_file() for n in ESLINT_CONFIGS) or mentions("package.json", '"eslintConfig"')
+
+
+def find_binary(tool, root):
+    """Project-local node_modules/.bin first, then PATH; None when absent."""
+    return shutil.which(tool, path=f"{root / 'node_modules' / '.bin'}") or shutil.which(tool)
+
+
+def parse_findings(tool, stdout, root):
+    """[(rule, relative_path, line)] from ruff/eslint JSON; ValueError/KeyError/TypeError on garbage."""
+    def rel(p):
+        p = Path(p)
+        if not p.is_absolute():
+            return p.as_posix()
+        p = p.resolve()  # symlinked checkouts (macOS /var -> /private/var) must still match `root`
+        return p.relative_to(root.resolve()).as_posix() if root.resolve() in p.parents else p.as_posix()
+    data = json.loads(stdout)
+    if not isinstance(data, list):
+        raise ValueError("expected a JSON list")
+    if tool == "ruff":
+        return [(f["code"], rel(f["filename"]), f["location"]["row"]) for f in data]
+    return [(m["ruleId"], rel(f["filePath"]), m["line"])
+            for f in data for m in f["messages"] if m.get("ruleId")]
+
+
+def run_linter(tool, files, ctx):
+    """Findings [(rule, path, line)] from the project's `tool` over `files`, or None.
+
+    None means "unusable" (not configured, no binary, timeout, crash, garbage output), so callers
+    fall back to the built-in. Runs with the project's own config; exit 1 just means findings.
+    """
+    if tool in ctx.linter_runs:
+        return ctx.linter_runs[tool]
+    result = None
+    if files and linter_configured(tool, ctx.root) and (binary := find_binary(tool, ctx.root)):
+        flags = ["check", "--output-format", "json", "--no-cache"] if tool == "ruff" else ["-f", "json"]
+        try:
+            r = subprocess.run([binary, *flags, *files], cwd=ctx.root, capture_output=True,
+                               text=True, timeout=LINTER_TIMEOUT)
+            if r.returncode in (0, 1):
+                result = parse_findings(tool, r.stdout, ctx.root)
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+            result = None
+    ctx.linter_runs[tool] = result
+    return result
+
+
+def rule_matches(rule, wanted):
+    """A wanted entry matches the exact rule or, for ruff families like TRY, its prefix."""
+    return any(rule == w or (w.isalpha() and rule.startswith(w)) for w in wanted)
+
+
+def delegating(check_id, builtin):
+    """Wrap `builtin` so a configured ruff/eslint decides `check_id`, else the built-in runs.
+
+    Only findings on added lines count. Findings of all usable tools are merged; `via` names them.
+    """
+    def check(ctx):
+        table = ctx.config["linters"].get(check_id, {})
+        hits, used = [], []
+        for tool, wanted in sorted(table.items()):
+            if tool not in LINTER_SUFFIXES:
+                continue
+            files = sorted(p for p in ctx.added if Path(p).suffix in LINTER_SUFFIXES[tool])
+            findings = run_linter(tool, files, ctx)
+            if findings is None:
+                continue
+            used.append(tool)
+            added = {(p, n): text for p, lines in ctx.added.items() for n, text in lines}
+            for rule, path, line in findings:
+                text = added.get((path, line))
+                if text is None or not rule_matches(rule, wanted):
+                    continue
+                if check_id == "workaround_comments" and URL.search(text):
+                    continue  # the URL rule applies to linter findings too
+                hits.append(f"{path}:{line}")
+        if not used:
+            return builtin(ctx)
+        return ("fail" if hits else "pass"), hits, None, "+".join(used)
+    return check
+
+
 def cap(check_id, status):
     """Engine rule: warn-only checks never report fail."""
     return "warn" if check_id in WARN_ONLY and status == "fail" else status
@@ -305,11 +405,13 @@ def cap(check_id, status):
 def run_check(check_id, check, ctx):
     """One verdict dict; a crashing check becomes `na` with the error as reason."""
     try:
-        status, evidence, reason = check(ctx)
+        status, evidence, reason, via = (*check(ctx), None)[:4]  # via: linter that decided, if any
     except Exception as e:  # noqa: BLE001 - a broken check must not sink the report
-        status, evidence, reason = "na", [], f"check crashed: {type(e).__name__}: {e}"
+        status, evidence, reason, via = "na", [], f"check crashed: {type(e).__name__}: {e}", None
     evidence = sorted(set(evidence))[:MAX_EVIDENCE]
     verdict = {"status": cap(check_id, status), "evidence": evidence}
+    if via:
+        verdict["via"] = via
     if status == "na":
         verdict["reason"] = reason or "not applicable"
     return verdict
@@ -326,7 +428,7 @@ def main(argv=None):
     except Bad as e:
         print(f"checks.py: {e}", file=sys.stderr)
         return 2
-    report = {cid: run_check(cid, fn, ctx) for cid, fn in CHECKS.items()}
+    report = {cid: run_check(cid, delegating(cid, fn), ctx) for cid, fn in CHECKS.items()}
     print(json.dumps(report, indent=2, sort_keys=True))
     return 1 if any(v["status"] == "fail" for v in report.values()) else 0
 
