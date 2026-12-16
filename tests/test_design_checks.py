@@ -197,6 +197,17 @@ class TestDesignTwice(Case):
         self.assertEqual(out["design_twice_sections"]["status"], "pass")
 
 
+    def test_ac2_per_spec_design_checked(self):
+        self.write(".refinery/27/design.md", GOOD_DESIGN.read_text())
+        _, out = self.result()
+        self.assertEqual(out["design_twice_sections"]["status"], "pass")
+        self.write(".refinery/28/design.md", "# Design\n\nnothing here\n")
+        _, out = self.result()
+        d = out["design_twice_sections"]
+        self.assertEqual(d["status"], "fail")
+        self.assertTrue(all(e.startswith(".refinery/28/design.md: ") for e in d["evidence"]), d)
+
+
 class TestPythonAst(Case):
     def status(self, cid):
         code, out = self.result()
