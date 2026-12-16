@@ -1,0 +1,14 @@
+{
+  "interface_ratio": {"max_params": 5, "max_public": 7, "min_impl_lines_per_symbol": 3},
+  "vague_names": {"deny": ["data", "info", "helper", "manager", "util", "utils", "handler", "process", "obj", "tmp", "misc", "stuff", "thing"]},
+  "workaround_comments": {"words": ["hack", "fixme", "xxx", "workaround", "temporary", "kludge"]},
+  "linters": {
+    "docstring_coverage": {"ruff": ["D100", "D101", "D102", "D103", "D104", "D105", "D106", "D107"], "eslint": ["jsdoc/require-jsdoc"]},
+    "workaround_comments": {"ruff": ["FIX001", "FIX002", "FIX003", "FIX004", "TD003"], "eslint": ["no-warning-comments"]},
+    "commented_out_code": {"ruff": ["ERA001"], "eslint": ["sonarjs/no-commented-code"]},
+    "layer_contracts": {"ruff": ["SLF001", "PLC2701"], "eslint": ["no-restricted-imports"]},
+    "interface_ratio": {"eslint": ["max-params"]},
+    "new_exceptions": {"ruff": ["TRY", "BLE001"], "eslint": ["@typescript-eslint/only-throw-error"]},
+    "vague_names": {"eslint": ["id-denylist"]}
+  }
+}
