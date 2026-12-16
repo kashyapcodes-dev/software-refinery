@@ -1,7 +1,7 @@
 ---
 name: review-task
 description: sr-reviewer skill. Once every task of a milestone is merged, reviews the whole milestone branch cold against the spec, tests, security, scope and clarity; blocker and major findings become bug tasks, minor ones are recorded. Re-reviews cover only new changes. Never merges.
-version: 0.5.0
+version: 0.5.1
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
@@ -10,7 +10,12 @@ metadata:
 # Milestone review
 
 One review per milestone, only when every task and bug task is `done` (else block). You review
-and never merge. Run in the milestone worktree:
+and never merge.
+
+First, `git -C <REPO> rev-parse --verify -q sr/<key>`. No `sr/<key>` → the milestone began on
+main: block "Awaiting Human: <key> began on main; finish it the old way".
+
+Then run in the milestone worktree:
 `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <key>` (`sr worktree create`; see
 `tracker`) checks out `sr/<key>`. Verdict and diff files go in `REPO/.refinery/<key>/`. State read-only git as
 `git -C <path> ...`, one command per call.
