@@ -47,6 +47,8 @@ Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, s
 
 ### refinery-verifier + Langfuse
 
+Langfuse is optional: without keys, scoring still prints the verdict and only warns that the export failed. With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set (even for another project), `score` uploads verdicts, check evidence, repo URL and any spec/diff passed to it, to `LANGFUSE_HOST` (default `https://cloud.langfuse.com`).
+
 Config is read from real env vars first, then the repo-root dotenv file (override the path with `REFINERY_VERIFIER_ENV`). Any harness that can run `python3` with PyYAML works:
 
 ```
