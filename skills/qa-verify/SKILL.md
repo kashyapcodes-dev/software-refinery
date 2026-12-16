@@ -1,7 +1,7 @@
 ---
 name: qa-verify
-description: sr-qa skill. Once the milestone review passes, verifies the milestone branch against every acceptance criterion in the spec with recorded evidence, including the spec's demo end state from a fresh clone; failures become bug tasks plus a retest task.
-version: 0.4.1
+description: sr-qa skill. Once the milestone review passes, verifies the milestone branch against every acceptance criterion in the spec with recorded evidence, including the spec's end-to-end verification from a fresh clone; failures become bug tasks plus a retest task.
+version: 0.4.2
 metadata:
   hermes:
     tags: [sdlc, qa, testing]
@@ -24,7 +24,7 @@ Else start only when `.refinery/<key>/review.md` says `pass` and its `reviewed:`
    that proves it and record the command plus the key output. Add one nasty case per
    behaviour AC. Things that can't be checked locally (like CI running on GitHub) are
    marked "not verifiable until pushed". That is not a pass.
-3. Run the spec's **Demo end state** as written.
+3. Run the spec's **End-to-end verification** as written.
 4. Write `.refinery/<key>/qa.md` (uncommitted), with a table of
    `AC · ✅/❌/⏸ · evidence`, other issues, and the sha you tested.
 5. **All ✅** (⏸ allowed only for not-verifiable-locally) → note "QA pass @ <sha>", end `DONE`.

@@ -1,7 +1,7 @@
 ---
 name: write-spec
 description: sr-pm skill. Turns a spec's idea.md into a short, testable spec with numbered Given/When/Then acceptance criteria, records it in the tracker, then blocks for Human's approval (Gate 1).
-version: 0.4.0
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, spec, product]
@@ -22,7 +22,7 @@ Write only in this spec's `.refinery/<key>/` folder, or for repo files in the wo
    critical, write them under "Open questions" and
    block "Awaiting Human: questions in <spec>". Stop.
 4. Write the spec. The problem goes in his words. ACs are observable from outside the code,
-   numbered, and never use "should" or "fast". Include at least 2 out-of-scope items. Keep
+   numbered, and never use "should" or "fast". Include at least 2 non-goals. Keep
    it to 2 pages, with no design and no stack.
 5. Publish per `tracker`: github → if the idea came from an existing issue, post the spec as a
    comment on that issue and label it; never open a new one. Only with no source issue, create or
