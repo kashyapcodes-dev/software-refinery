@@ -18,6 +18,10 @@ A github project whose `gh` fails is **blocked**; never silently fall back to lo
 
 **One issue per project.** In github mode the spec issue (`sr:spec`) is the only issue.
 Never create issues for tasks, bugs, approvals, changes or notes; they all live on it.
+When the work starts from an existing issue Human filed (the source idea), that issue **is**
+the spec issue: post the spec as a comment on it (first line `<!-- sr:spec -->`), put the
+`sr:spec`/`sr:blocked` labels on it, set `spec_issue` to its number. Opening a separate
+"Spec: …" issue is the mistake to avoid.
 
 | | github | local |
 |---|---|---|
@@ -40,7 +44,7 @@ comment and skip duplicates.
   local state (git-excluded), lives only in REPO, never committed.
 - **Trunk-based:** short-lived branch `sr/<task-id>-<short>` from the latest `main`; one squash
   commit per task, landed only by `sr-reviewer` (`sr-release` for the close commit).
-  **Never push** or deploy. Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
+  **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` branch and tag and merges the PR (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
 - Don't run a project's install or setup scripts against the real machine unless the task says
   to; read a script before passing it a flag such as `--help`. Report anything you changed
   outside REPO and its worktrees (links, config, installs), accidents included.
