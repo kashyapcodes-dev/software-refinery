@@ -1,3 +1,5 @@
 - Be extremely concise, sacrifice grammar for concision.
 - Git: trunk-based development (short-lived feature branches, small frequent merges). Short conventional commit messages.
 - Code design: follow `~/.software-refinery/context/design-principles.md`.
+- When asking the user to choose between options: present a table (option | pros | cons | scenario where it fits best), mark a recommendation.
+- When implementing new code, use software-refinery.
