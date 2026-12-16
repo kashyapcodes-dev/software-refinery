@@ -1,13 +1,16 @@
 ---
 name: review-task
 description: sr-reviewer skill. Reviews a task branch cold against its ACs, tests, security, scope and clarity; on approval rebases, re-runs all checks and lands it on main as one squash commit with the task's commit message (no push); otherwise requests changes with file:line findings.
-version: 0.2.1
+version: 0.3.0
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
 ---
 
 # Code review and landing
+
+Review in the coder's worktree (if gone, `sr worktree create <id>` reattaches the branch; see
+`tracker`). Verdict and diff files go in `.refinery/<key>/`. In the main checkout, only land.
 
 1. Read the task block (covers, do, done_when, commit), the repo's CLAUDE.md, and the coder's
    last note (branch, worktree, sha). Judge the diff, not their reasoning.
@@ -23,8 +26,8 @@ metadata:
    5. Clarity: names, dead code, comments that lie, config that the docs don't support.
    6. Design (advisory). Read `~/.software-refinery/context/design-principles.md`. In the coder's
       worktree, with `S=~/.software-refinery/scorers/refinery-verifier/refinery_verify.py`:
-      - `python3 $S --scorer design-review rubric`; grade the diff; write the verdict JSON to a temp file.
-      - `git diff main...<branch>` to a temp file, then `python3 $S --scorer design-review score
+      - `python3 $S --scorer design-review rubric`; grade the diff; write the verdict JSON to a file in `.refinery/<key>/`.
+      - `git diff main...<branch>` to a file there too, then `python3 $S --scorer design-review score
         --verdict <file> --diff-file <diff> --dataset refinery-design-cases --task-id <id>
         --harness <claude-code|hermes> --verifier-model <your model>`.
       - If a check script wrote a results file, add `--results <file>` to both `rubric` and `score`.
@@ -49,6 +52,7 @@ metadata:
    git commit -m "<task commit message>" -m "Task: <task id>" -m "Covers: <AC ids>"
    ```
    Then run the full checks on main. If anything is red, `git revert --no-edit HEAD`,
-   note why, and request changes. **Never push.** Remove the task worktree
-   (`git worktree remove`) and delete the merged branch.
+   note why, and request changes. **Never push.** Only once those checks are green, run
+   `cd REPO && python3 ~/.software-refinery/scripts/sr worktree remove <id>` (`sr worktree remove`: drops
+   the worktree and its branch). If it refuses, keep both and put its reason in the note.
 6. Note "landed <short sha> on main" (minor findings as follow-ups), set the task block's `state: done`, end `DONE`. Requesting changes: state changes, end `CHANGES`.

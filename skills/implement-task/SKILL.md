@@ -1,7 +1,7 @@
 ---
 name: implement-task
 description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch from main in its own worktree, runs the task's done-when checks, and requests review from sr-reviewer. Handles review rounds and bug tasks. Never lands or pushes.
-version: 0.2.0
+version: 0.3.0
 metadata:
   hermes:
     tags: [sdlc, tdd, git, trunk-based]
@@ -11,15 +11,13 @@ metadata:
 
 1. Read the task block, the repo's CLAUDE.md, the spec sections the task `covers`, and any
    review notes on this task. Set state doing.
-2. **Worktree (idempotent).** Work in `<REPO>-wt/<task-id>`:
+2. **Worktree (idempotent).** `<id>` is the spec-qualified task id (`<key>-T<n>`):
    ```
-   W=<REPO>-wt/<task-id>; B=sr/<task-id>-<short>
-   [ -d "$W/.git" ] || [ -f "$W/.git" ] || { git -C REPO worktree prune
-     git -C REPO worktree add "$W" "$B" 2>/dev/null || git -C REPO worktree add "$W" -b "$B" main; }
-   cd "$W" && pwd && git rev-parse --show-toplevel
+   cd REPO && python3 ~/.software-refinery/scripts/sr worktree create <id>   # sr worktree, see `tracker`
+   cd <printed path> && pwd && git rev-parse --show-toplevel
    ```
-   If the branch exists and is checked out in REPO itself, stop and block ("branch
-   checked out in main repo"); do not delete or force anything. Re-check `pwd` after any `cd`
+   Edit and commit only there; notes and scratch files go in `.refinery/<key>/`. If it exits
+   non-zero, block with its reason; do not delete or force anything. Re-check `pwd` after any `cd`
    failure. Install dependencies in the worktree (`pnpm install` or the repo's equivalent).
 3. **Test first.** Write the failing test for each AC the task covers (named with the AC id
    when the spec has ids). Run it and confirm it fails for the right reason. Then write the

@@ -3,3 +3,4 @@
 - Code design: follow `~/.software-refinery/context/design-principles.md`.
 - When asking the user to choose between options: present a table (option | pros | cons | scenario where it fits best), mark a recommendation.
 - When implementing new code, use software-refinery.
+- Before writing anything for a spec, issue or feature (also outside the refinery loop, and for skill edits), create or reuse a worktree: `cd REPO && python3 ~/.software-refinery/scripts/sr worktree create <id>` (script missing: `git worktree add` at `<REPO>-wt/<id>`). Once merged: `sr worktree remove <id>`. Never force-delete.

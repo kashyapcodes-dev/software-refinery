@@ -228,18 +228,27 @@ def workaround_comments(ctx):
 
 
 def design_twice_sections(ctx):
-    """Run check_design.py on .refinery/design.md; its output lines are the evidence."""
-    design = ctx.root / ".refinery" / "design.md"
-    if not design.is_file():
-        return "na", [], "no .refinery/design.md"
+    """Run check_design.py on every design.md (flat or per spec) under .refinery/.
+
+    Evidence is its output lines, prefixed with the design's path.
+    """
+    state = ctx.root / ".refinery"
+    designs = [p for p in (state / "design.md", *state.glob("*/design.md")) if p.is_file()]
+    if not designs:
+        return "na", [], "no design.md under .refinery/"
     if not CHECK_DESIGN.is_file():
         return "na", [], f"{CHECK_DESIGN.name} not found"
-    r = subprocess.run([sys.executable, str(CHECK_DESIGN), str(design)], capture_output=True, text=True)
-    if r.returncode == 0:
-        return "pass", [], None
-    if r.returncode == 1:
-        return "fail", [line for line in r.stdout.splitlines() if line.strip()], None
-    return "na", [], f"check_design.py exit {r.returncode}: {r.stderr.strip()}"
+    failures, errors = [], []
+    for design in designs:
+        name = design.relative_to(ctx.root).as_posix()
+        r = subprocess.run([sys.executable, str(CHECK_DESIGN), str(design)], capture_output=True, text=True)
+        if r.returncode == 1:
+            failures += [f"{name}: {line}" for line in r.stdout.splitlines() if line.strip()]
+        elif r.returncode:
+            errors.append(f"{name}: check_design.py exit {r.returncode}: {r.stderr.strip()}")
+    if failures:
+        return "fail", failures, None
+    return ("na", [], "; ".join(errors)) if errors else ("pass", [], None)
 
 
 def new_exceptions(ctx):

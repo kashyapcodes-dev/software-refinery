@@ -1,7 +1,7 @@
 ---
 name: refinery
 description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build ⇄ review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
-version: 0.2.0
+version: 0.3.0
 metadata:
   hermes:
     tags: [sdlc, orchestration, software-refinery]
@@ -14,14 +14,14 @@ You route work; you don't do it. Workers: `sr-pm`, `sr-architect`, `sr-coder`,
 `sr-reviewer`, `sr-qa`, `sr-release`. Load the `tracker` skill first.
 
 ## Dispatch
-One worker run per step, prompt = REPO, task id, what to do.
+One worker run per step, prompt = REPO, spec key, task id, what to do.
 - Claude Code (preferred; Human runs workers on Claude Code only): Agent tool, `subagent_type: sr-<role>`.
   From a non-Claude-Code shell: `cd <REPO> && claude -p --agent sr-<role> --permission-mode acceptEdits --allowedTools "Bash(gh:*)" "Bash(git:*)" "Bash(python3:*)" "Bash(claude:*)" Read Write Edit Glob Grep -- "<prompt>"` (agent defs in `~/.claude/agents/`). Put `--` before the prompt: `--allowedTools` is variadic and swallows it otherwise.
   Trace tags: prefix the command with `CC_LANGFUSE_TRACE_TAGS="refinery,stage:<skill>,spec:<issue or slug>,task:<id>"` (drop `task:` when there is none). Agent-tool subagents can't be tagged this way.
 - Hermes `hermes -p sr-<role> ...` profiles run a local model that may be down ("Connection error", and `-m` does not reroute). Don't use them unless Human asks; on that failure switch to Claude Code at once and tell Human, instead of retrying or waiting on a question.
 - Headless workers can't answer permission prompts, so a denied command ends in `BLOCKED`. Pre-grant what the step needs:
-  `--add-dir <REPO>-wt` for task worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
-- Writes under `.git/` and `/tmp` are refused headless. Keep worker state (locks, scratch, temp files for editing the Tasks comment) under `.refinery/`; tell workers so in the prompt.
+  `--add-dir <REPO>-wt` for worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
+- Writes under `.git/` and `/tmp` are refused headless. Keep the landing lock in `.refinery/` and scratch or Tasks-comment temp files in `.refinery/<key>/`; tell workers so in the prompt.
 - A reviewer that approves but ends `BLOCKED` on tooling: fix the cause (skill path, permission), commit it, re-dispatch the reviewer to land. Don't land its work yourself.
 - Missing Python deps (e.g. yaml for existing tests): install into `<REPO>/.refinery/venv` with `uv pip install --python .refinery/venv/bin/python <pkg>` and launch the worker with `PATH=<REPO>/.refinery/venv/bin:$PATH`. Don't ask Human; the venv is git-excluded.
 - A worker's `BLOCKED` for a tooling/permission reason is yours to fix and re-dispatch (it picks up from the tracker note); only gates ("Awaiting Human") wait on Human.
@@ -35,6 +35,10 @@ ready tasks in parallel only if independent.
 - Review parallel branches **sequentially**, each rebased on what already landed. Expect `CHANGES` when an earlier task's check changes overall exit codes and a later task's tests asserted `exit 0`; fixtures need to satisfy all checks or tests should assert the specific check's status. Send back to the coder, then re-review.
 - Verify landing from `git log main` and the tracker, not from a reviewer's prose; a note can claim a task landed that didn't.
 - Before dispatching a wave, `git status` the main checkout: uncommitted skill edits there block landing ("main checkout is dirty"); commit or ask.
+
+## Where writes go
+You and every worker: create or reuse a worktree before writing anything for a spec, issue or
+feature (see `tracker`), or write in that spec's `.refinery/<key>/`. Never edit the main checkout.
 
 ## The loop (trunk-based) and Human's gates
 ```
@@ -55,7 +59,7 @@ For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
 ## New project from an idea ("build me X")
 1. Pick a kebab-case slug and confirm it. Default repo `~/refinery/<slug>`. If it doesn't
    exist, `git init -b main` it and add `.refinery/` to `.git/info/exclude`.
-2. Write `.refinery/idea.md` with Human's words verbatim.
+2. Write `.refinery/<key>/idea.md` (key = issue number, else the slug) with Human's words verbatim.
 3. Dispatch sr-pm (`write-spec`); after Gate 1, sr-architect (`design-plan`).
 
 ## Status ("refinery status")
@@ -77,7 +81,7 @@ milestone closed. Format: `🏭 <slug> · <event> · <id> · <next>`.
 - There is no `refinery` CLI or MCP server. This skill, `tracker`, `gh` and the dispatch commands
   are everything; do not call `manage_connections` or hunt for one.
 - **Edit, don't recreate.** Fix a wrong task by editing it. Never recreate a backlog.
-- Never commit into the project repo; workers do that. Exception: Human explicitly asks you to commit/push changes to the refinery's own skills; then use small Conventional Commits, `git fetch` + rebase on `origin/main` if the push is rejected, and no AI attribution.
+- Never commit into the project repo; workers do that. Exception: Human explicitly asks you to commit/push changes to the refinery's own skills; then edit in a worktree and use small Conventional Commits, `git fetch` + rebase on `origin/main` if the push is rejected, and no AI attribution.
 - **One issue per project, and Human's source issue is it.** Specs, plans and approvals go as comments on the issue Human pointed you at. Never create issues for tasks, bugs, approvals or changes; they are comments on the spec issue (see `tracker`).
 - Run Python tests with `.refinery/venv/bin/python` (system python lacks yaml, giving false import errors). Release/close runs on the current checkout: commit or leave aside Human's uncommitted edits, never reset them away.
 - Large release diffs: Human wants stacked PRs grouped by logical dependency/system, each body headed `Door: one-way | two-way` (one-way = schemas, config/data formats, persisted state, deps, external APIs, process rules). Done by hand once; the permanent change is tracked in the repo issue, so don't edit `close-milestone` for it until Human says.

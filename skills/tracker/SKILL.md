@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.1.1
+version: 0.2.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -10,8 +10,8 @@ metadata:
 # Tracker
 
 ## Pick the source (once per project)
-`.refinery/spec.md` in REPO records it in frontmatter: `tracker: github` + `spec_issue: <n>`,
-or `tracker: local`. If already recorded, obey it. If not:
+The spec's own `.refinery/<key>/spec.md` records it in frontmatter: `tracker: github` +
+`spec_issue: <n>`, or `tracker: local`. If already recorded, obey it. If not:
 `gh repo view --json hasIssuesEnabled -q .hasIssuesEnabled` run in REPO prints `true` →
 github; anything else (no gh, no auth, no GitHub remote, issues off) → local.
 A github project whose `gh` fails is **blocked**; never silently fall back to local.
@@ -23,10 +23,30 @@ the spec issue: post the spec as a comment on it (first line `<!-- sr:spec -->`)
 `sr:spec`/`sr:blocked` labels on it, set `spec_issue` to its number. Opening a separate
 "Spec: …" issue is the mistake to avoid.
 
+## Worktrees: before writing anything
+For any spec, issue or feature, create or reuse a worktree before writing anything, including
+outside the refinery loop and including skill edits:
+```
+cd REPO && python3 ~/.software-refinery/scripts/sr worktree create <id> [start=main]   # prints the path
+cd REPO && python3 ~/.software-refinery/scripts/sr worktree remove <id>                # once merged
+```
+It gives `<REPO>-wt/<id>` on branch `sr/<id>`. `remove` keeps a worktree with uncommitted or
+unmerged work and says why: report that, never force-delete. If the script is not installed, use
+`git worktree add` / `git worktree remove` with the same path and branch, without `--force`.
+Ids are spec-qualified: `<key>-spec`, `<key>-T<n>`, `<key>-B<n>`, `close-<milestone>` (milestone
+name starting with the key). The main checkout changes only by review landing and release.
+
+## Per-spec files
+`<key>` = the source issue number; a slug if local or there is no issue yet (keep that folder).
+Each spec has `.refinery/<key>/{idea,spec,design,qa,release}.md` in the main checkout (REPO,
+not the worktree), so specs never share a file. Find yours by the key in your prompt; block if
+it is ambiguous. A spec file directly in `.refinery/` is a legacy layout: read it as a fallback,
+never overwrite it with a new spec.
+
 | | github | local |
 |---|---|---|
-| Spec | the one `sr:spec` issue (body) | `.refinery/spec.md`, or the repo's own spec file linked from it |
-| Task / bug | `### T<n>` / `### B<n>` block in the single **Tasks** comment on the spec issue (first line `<!-- sr:tasks -->`); edit that comment, never add a second | `### T<n>` block under `## Tasks` in `.refinery/spec.md` |
+| Spec | the one `sr:spec` issue (body) | `.refinery/<key>/spec.md`, or the repo's own spec file linked from it |
+| Task / bug | `### T<n>` / `### B<n>` block in the single **Tasks** comment on the spec issue (first line `<!-- sr:tasks -->`); edit that comment, never add a second | `### T<n>` block under `## Tasks` in `.refinery/<key>/spec.md` |
 | Task state | `state:` line in its block: todo, doing, review, changes, blocked, done | same |
 | Gates | labels `sr:blocked` / `sr:doing` on the spec issue; done = spec issue closed | `state:` line |
 | Notes, approvals, changes | comment on the spec issue, starting `<task> · <worker> · <note>` | line under `## Log`: `<task> · <worker> · <note>` |
@@ -40,9 +60,9 @@ comment and skip duplicates.
 - Your prompt names REPO (absolute path) and the task id. Read the task, its notes, the spec
   and the repo's CLAUDE.md/AGENTS.md; repo rules win where stricter. Missing information:
   block, don't guess.
-- Work **only** inside REPO and its task worktrees (`<REPO>-wt/<task-id>`). `.refinery/` is
+- Write only in your worktree (`<REPO>-wt/<id>`) or your spec's `.refinery/<key>/`. `.refinery/` is
   local state (git-excluded), lives only in REPO, never committed.
-- **Trunk-based:** short-lived branch `sr/<task-id>-<short>` from the latest `main`; one squash
+- **Trunk-based:** short-lived branch `sr/<id>` from the latest `main`; one squash
   commit per task, landed only by `sr-reviewer` (`sr-release` for the close commit).
   **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` branch and tag and merges the PR (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
 - Don't run a project's install or setup scripts against the real machine unless the task says
