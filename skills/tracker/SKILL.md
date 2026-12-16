@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.4.0
+version: 0.4.1
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -27,12 +27,15 @@ the spec issue: post the spec as a comment on it (first line `<!-- sr:spec -->`)
 For any spec, issue or feature, create or reuse a worktree before writing anything, including
 outside the refinery loop and including skill edits:
 ```
-python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id> [start=main]   # sr worktree create: prints the path
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id> [start]        # sr worktree create: prints the path
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove <id>                # sr worktree remove, once merged
 ```
-It gives `<REPO>-wt/<id>` on branch `sr/<id>`. `remove` keeps a worktree with uncommitted or
-unmerged work and says why: report that, never force-delete. If the script is not installed, use
-`git worktree add` / `git worktree remove` with the same path and branch, without `--force`.
+It gives `<REPO>-wt/<id>` on branch `sr/<id>`. A new branch starts at `start`; by default
+a task id (`<key>-T<n>`/`<key>-B<n>`) starts from `sr/<key>` (made from `main` if missing; `main`
+for a milestone already in flight on `main`) and any other id starts from `main`. `remove` keeps a
+worktree with uncommitted or unmerged work and says why: report that, never force-delete. If the
+script is not installed, use `git worktree add` / `git worktree remove` with the same path and
+branch, without `--force`.
 Ids are spec-qualified: `<key>-spec`, `<key>-T<n>`, `<key>-B<n>`, `close-<milestone>` (milestone
 name starting with the key). `<key>` alone is the milestone worktree (`sr/<key>`). The main checkout changes only at release.
 
