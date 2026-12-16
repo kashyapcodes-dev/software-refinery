@@ -1,4 +1,6 @@
 """#24 AC-8 and #26: what the skills, workers and README tell agents and Human."""
+from pathlib import Path
+
 import pytest
 
 from test_worktree_rules import read, skill
@@ -85,16 +87,42 @@ def test_26_ac7_review_covers_milestone_and_files_bugs():
     assert f"{SR} land" not in skill("review-task")
 
 
-@pytest.mark.parametrize("path", [f"skills/{n}/SKILL.md" for n in
-                                  ("refinery", "tracker", "implement-task", "review-task", "design-plan")]
-                         + [f"workers/{n}/worker.md" for n in WORKERS])
+ROOT = Path(__file__).resolve().parents[1]
+TEXTS = sorted(str(p.relative_to(ROOT)) for pattern in
+               ("skills/**/*.md", "workers/*/worker.md", "context/*.md", "*.md")
+               for p in ROOT.glob(pattern))
+
+
+@pytest.mark.parametrize("path", TEXTS)
 def test_26_ac10_no_per_task_review_or_early_main(path):
     text = read(path).lower()
     for phrase in ("squash commit on main", "lands it on main", "lands work on `main`", "landed on main",
                    "onto main", "fast-forwards main", "landed only by `sr-reviewer`", "sr-reviewer only",
                    "coder ⇄ sr-reviewer", "requests review", "independently reviewable",
-                   "reviews a task branch", "review landing", "never land"):
+                   "reviews a task branch", "review landing", "never land the", "build ⇄ review",
+                   "verifies main", "check `main` against", "main at its current sha",
+                   "pass at main's current sha", "task commit on local main"):
         assert phrase not in text, (path, phrase)
+
+
+def test_26_ac8_qa_verifies_the_reviewed_milestone_branch():
+    has("skills/qa-verify/SKILL.md", 'git clone -b sr/<key> REPO', "review not current",
+        "re-reviewed before the retest")
+    has("workers/sr-qa/worker.md", "milestone branch `sr/<key>`")
+
+
+def test_26_ac9_close_syncs_moved_main_then_reviews_and_tests_again():
+    text = skill("close-milestone")
+    has("skills/close-milestone/SKILL.md", "merge-base --is-ancestor main sr/<key>",
+        "merge --no-ff main", ".sr-checks", "`done_when`", "re-review", "rerun QA",
+        "worktree create close-<milestone> sr/<key>", "never `--rebase`")
+    assert text.index("## Sync with main") < text.index("Open the PR")
+    has("skills/refinery/SKILL.md", "sr-release synced `main`")
+    has("workers/sr-release/worker.md", "from `sr/<key>`", "merge it into `sr/<key>`")
+
+
+def test_26_readme_delays_the_install_update():
+    has("README.md", "only after in-flight milestones finish")
 
 
 def test_26_in_flight_milestone_is_never_landed_by_the_coder():
@@ -114,3 +142,29 @@ def test_26_review_bug_tasks_and_worktree_fit_sr_land():
     has("skills/review-task/SKILL.md", "`commit:` message", "`covers:` at least one AC id",
         "leave the milestone worktree clean")
     assert "skip `state: doing`" not in skill("refinery")
+
+
+def test_26_ac9_close_approval_is_tied_to_the_pr_head():
+    text = skill("close-milestone")
+    has("skills/close-milestone/SKILL.md",
+        "merge-base --is-ancestor sr/<key> origin/sr/close-<milestone>",
+        "merge-base --is-ancestor main origin/sr/close-<milestone>",
+        "newer than the last \"Awaiting Human\" note")
+    assert "`APPROVED` → go to step 5" not in text
+
+
+def test_26_ac8_close_changes_to_code_are_reviewed_and_tested_again():
+    has("skills/close-milestone/SKILL.md", "`B<n>` task merged into `sr/<key>`",
+        "never on the close branch")
+    has("skills/refinery/SKILL.md", "or added `B<n>` tasks")
+
+
+def test_26_close_rerun_after_merge_skips_sync_and_closed_keys_take_no_tasks():
+    text = skill("close-milestone")
+    assert text.index("PR is MERGED") < text.index("## Sync with main")
+    has("skills/close-milestone/SKILL.md", "Never add tasks under a closed <key>")
+
+
+def test_26_qa_checks_the_milestone_branch_exists_first():
+    text = skill("qa-verify")
+    assert text.index("No `sr/<key>`") < text.index("rev-parse sr/<key>")
