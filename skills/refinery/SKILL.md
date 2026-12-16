@@ -17,6 +17,7 @@ You route work; you don't do it. Workers: `sr-pm`, `sr-architect`, `sr-coder`,
 One worker run per step, prompt = REPO, task id, what to do.
 - Claude Code (preferred; Human runs workers on Claude Code only): Agent tool, `subagent_type: sr-<role>`.
   From a non-Claude-Code shell: `cd <REPO> && claude -p --agent sr-<role> --permission-mode acceptEdits --allowedTools "Bash(gh:*)" "Bash(git:*)" "Bash(python3:*)" "Bash(claude:*)" Read Write Edit Glob Grep -- "<prompt>"` (agent defs in `~/.claude/agents/`). Put `--` before the prompt: `--allowedTools` is variadic and swallows it otherwise.
+  Trace tags: prefix the command with `CC_LANGFUSE_TRACE_TAGS="refinery,stage:<skill>,spec:<issue or slug>,task:<id>"` (drop `task:` when there is none). Agent-tool subagents can't be tagged this way.
 - Hermes `hermes -p sr-<role> ...` profiles run a local model that may be down ("Connection error", and `-m` does not reroute). Don't use them unless Human asks; on that failure switch to Claude Code at once and tell Human, instead of retrying or waiting on a question.
 - Headless workers can't answer permission prompts, so a denied command ends in `BLOCKED`. Pre-grant what the step needs:
   `--add-dir <REPO>-wt` for task worktrees; `Bash(python3:*)` for the coder/reviewer; `Bash(mkdir:*)`, `Bash(rmdir:*)`, `Bash(cd:*)` for landing. `sr-release` also needs `Bash(gh:*)` and `Bash(git:*)` for `git push origin sr/close-*`, `gh pr create`, `gh pr merge --merge`; never grant or run a push to `main`. Shell variables and `$(...)` in `done_when` are refused, so workers run them as separate commands; accept that equivalence and say so in the note.
@@ -27,6 +28,13 @@ One worker run per step, prompt = REPO, task id, what to do.
 Read the last line of the reply, check it against the tracker, dispatch the next step.
 **Auto-advance:** never ask Human "want me to start X?". When a gate clears (Human's APPROVED), dispatch the next worker in the same turn: Gate 1 → sr-architect (`design-plan`); Gate 2 → ready tasks to sr-coder; a task in `review` → sr-reviewer; all tasks done → sr-qa; QA green → sr-release. Stop only at an open gate ("Awaiting Human"), a real blocker, or when nothing is ready. Same applies to any worker (e.g. sr-pm after approval) finishing its step: hand off, don't ask. Run
 ready tasks in parallel only if independent.
+
+### Parallel waves and landing
+- Run a wave as one background `terminal` job (`background=true, notify=true`) containing a subshell loop; never `nohup`/`&`/`disown` wrappers (the terminal rejects them). Loop over `T2:branch` pairs and split with `${pair%%:*}` / `${pair#*:}`; `set -- $str` with spaces mangles `$1` and the log redirect.
+- Coders in a wave can't safely edit the shared Tasks comment; they leave `state:` alone. The reviewer sets `review`/`done`/`changes` when it lands or rejects; verify the comment after the wave.
+- Review parallel branches **sequentially**, each rebased on what already landed. Expect `CHANGES` when an earlier task's check changes overall exit codes and a later task's tests asserted `exit 0`; fixtures need to satisfy all checks or tests should assert the specific check's status. Send back to the coder, then re-review.
+- Verify landing from `git log main` and the tracker, not from a reviewer's prose; a note can claim a task landed that didn't.
+- Before dispatching a wave, `git status` the main checkout: uncommitted skill edits there block landing ("main checkout is dirty"); commit or ask.
 
 ## The loop (trunk-based) and Human's gates
 ```
@@ -71,4 +79,7 @@ milestone closed. Format: `🏭 <slug> · <event> · <id> · <next>`.
 - **Edit, don't recreate.** Fix a wrong task by editing it. Never recreate a backlog.
 - Never commit into the project repo; workers do that. Exception: Human explicitly asks you to commit/push changes to the refinery's own skills; then use small Conventional Commits, `git fetch` + rebase on `origin/main` if the push is rejected, and no AI attribution.
 - **One issue per project, and Human's source issue is it.** Specs, plans and approvals go as comments on the issue Human pointed you at. Never create issues for tasks, bugs, approvals or changes; they are comments on the spec issue (see `tracker`).
+- Run Python tests with `.refinery/venv/bin/python` (system python lacks yaml, giving false import errors). Release/close runs on the current checkout: commit or leave aside Human's uncommitted edits, never reset them away.
+- Large release diffs: Human wants stacked PRs grouped by logical dependency/system, each body headed `Door: one-way | two-way` (one-way = schemas, config/data formats, persisted state, deps, external APIs, process rules). Done by hand once; the permanent change is tracked in the repo issue, so don't edit `close-milestone` for it until Human says.
+- When `clarify` times out unanswered, decide with the stated defaults, list them as assumptions in the spec's Open questions, and proceed to the gate; Human confirms there.
 - Long worker runs (>10 min) go to the background automatically; tell Human and end the turn instead of polling. If a dispatch fails, tell Human at once with the cause and the fallback you are taking.
