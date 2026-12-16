@@ -6,14 +6,19 @@
     sr task show  <id>                     print the task, its notes and covered ACs
     sr task state <id> <state>             set todo|doing|review|changes|blocked|done
     sr task note  <id> <worker> <text>     add a note
+    sr check <id>                          run the task's checks in its worktree
+    sr land  <id> [--wait SECONDS=300]     squash, check, fast-forward main; no push
 
 `-C REPO` (before the group) runs as if started in REPO. A task id is `<key>-T<n>`
 or `<key>-B<n>`; its spec issue is named by `.refinery/<key>/spec.md`. Only text
 written, and last edited, by the repository owner is read from GitHub.
+Checks are the task's `done_when` commands plus the lines of `.sr-checks` on main
+and any the task branch adds. Untracked files the checks create are moved to
+`<git common dir>/sr-leftovers/`.
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
 Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
 """
-import argparse, contextlib, fcntl, json, os, re, subprocess, sys
+import argparse, contextlib, fcntl, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 
@@ -38,6 +43,15 @@ def worktrees():
         if fields:
             found.append((Path(fields["worktree"]), fields.get("branch")))
     return found
+
+
+def merged(main, sha):
+    """True if merging `sha` into main would change nothing; Refused on conflict.
+
+    Covers ancestor and squash merges, and rejects work that was later reverted.
+    """
+    tree = git(main, "merge-tree", "--write-tree", "refs/heads/main", sha)
+    return tree == git(main, "rev-parse", "refs/heads/main^{tree}")
 
 
 def branch_sha(repo, ref):
@@ -86,13 +100,11 @@ def remove(name):
         if branch != ref:
             keep(f"{path} is not on branch sr/{name}")
     if sha:
-        # "Landed" = merging the branch would not change main. Covers ancestor and
-        # squash merges, and rejects work that was later reverted.
         try:
-            merged = git(main, "merge-tree", "--write-tree", "refs/heads/main", sha)
+            landed = merged(main, sha)
         except Refused as e:
             keep(f"cannot merge cleanly into main\n{e}")
-        if merged != git(main, "rev-parse", "refs/heads/main^{tree}"):
+        if not landed:
             keep("it has work that is not on main")
     if tree:
         git(main, "worktree", "remove", str(path))
@@ -108,15 +120,21 @@ comments(first:100,after:$after){pageInfo{hasNextPage endCursor}
 nodes{fullDatabaseId body author{login} editor{login}}}}}}"""
 
 
+GH_TIMEOUT = 60  # seconds; a hung gh would otherwise hold the issue lock forever
+
+
 def gh(*args, payload=None):
     """Run `gh`, sending `payload` as JSON on stdin, and return its parsed output."""
     if payload is not None:
         args = (*args, "--input", "-")
     try:
         r = subprocess.run(["gh", *args], capture_output=True, encoding="utf-8",
+                           timeout=GH_TIMEOUT,
                            input=None if payload is None else json.dumps(payload))
     except OSError as e:
         raise Refused(f"cannot run gh: {e}")
+    except subprocess.TimeoutExpired:
+        raise Refused(f"gh {args[0]} did not finish in {GH_TIMEOUT}s")
     if r.returncode:
         raise Refused(f"gh {args[0]} failed: {r.stderr.strip()}")
     try:
@@ -178,6 +196,26 @@ class Block:
     def text(self):
         """The block verbatim."""
         return "\n".join(self.lines[self.start:self.end]).rstrip()
+
+    def commands(self):
+        """The `done_when` commands; Refused unless each is exactly one code span.
+
+        Either one span on the field line, or `- ` bullets of one span each.
+        """
+        bad = Refused("done_when: must be one `command` or `- ` bullets of one each")
+        span, at = r"`([^`]+)`", self.fields.get("done_when")
+        if at is None:
+            raise bad
+        if self.value("done_when"):
+            items, pattern = [self.value("done_when")], span
+        else:
+            end = min([i for i in self.fields.values() if i > at], default=self.end)
+            items = [x for x in self.lines[at + 1:end] if x.strip()]
+            pattern = rf"\s*-\s+{span}"
+        found = [re.fullmatch(pattern, item.strip()) for item in items]
+        if not found or not all(found):
+            raise bad
+        return [m[1] for m in found]
 
     def with_state(self, state):
         """The whole comment with only this block's state value replaced."""
@@ -297,6 +335,195 @@ class Task:
            payload={"body": f"{self.id} · {worker} · {text}"})
 
 
+def task_tree(id):
+    """Return (main checkout, task worktree) for `id`, the latter on `sr/<id>`."""
+    (main, _), *others = worktrees()
+    ref, home = f"refs/heads/sr/{id}", Path(f"{main}-wt") / id
+    for path, branch in others:
+        if branch == ref:
+            return main, path
+        if path == home:
+            if branch is None:
+                raise Refused(f"{path} is detached; run: git -C {path} checkout -f sr/{id}")
+            raise Refused(f"{path} is not on branch sr/{id}")
+    raise Refused(f"sr/{id} has no task worktree")
+
+
+def untracked(tree):
+    """Untracked, not ignored paths in `tree`."""
+    return set(filter(None, git(tree, "ls-files", "-z", "--others", "--exclude-standard").split("\0")))
+
+
+@contextlib.contextmanager
+def leftovers_moved(tree):
+    """Move untracked files created inside the block out of `tree`; nothing is deleted."""
+    before = untracked(tree)
+    try:
+        yield
+    finally:
+        new = untracked(tree) - before
+        if new:
+            common = git(tree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            store = Path(common) / "sr-leftovers"
+            store.mkdir(exist_ok=True)
+            kept = Path(tempfile.mkdtemp(prefix=f"{tree.name}-", dir=store))
+            for name in new:
+                (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(tree / name, kept / name)
+            print(f"moved files the checks left behind to {kept}", file=sys.stderr)
+
+
+def run_checks(main, tree, done_when, base):
+    """Run every check in `tree`, print PASS/FAIL per command; Refused unless all pass.
+
+    `base` is the commit whose `.sr-checks` a task branch can add to but not remove from.
+    """
+    def lines(text):
+        return [x for x in map(str.strip, text.splitlines()) if x and not x.startswith("#")]
+
+    on_main = git(main, "ls-tree", "--name-only", base, ".sr-checks")
+    local = tree / ".sr-checks"
+    if not on_main and not local.is_file():
+        raise Refused("no .sr-checks on main or in the task worktree")
+    required = lines(git(main, "show", f"{base}:.sr-checks")) if on_main else []
+    added = lines(local.read_text(encoding="utf-8")) if local.is_file() else []
+    failed = 0
+    for command in dict.fromkeys([*done_when, *required, *added]):  # each once
+        # A file, not a pipe: a process the check leaves behind cannot hang us.
+        with tempfile.TemporaryFile() as out:
+            status = subprocess.run(["sh", "-c", command], cwd=tree, stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=subprocess.STDOUT).returncode
+            out.seek(0)
+            tail = out.read().decode(errors="replace").splitlines()[-30:] if status else []
+        failed += bool(status)
+        print("\n".join([f"{'FAIL' if status else 'PASS'} {command}", *tail]), flush=True)
+    if failed:
+        raise Refused(f"{failed} check(s) failed")
+
+
+def check(id):
+    """Run task `id`'s checks in its worktree as it stands."""
+    task = Task(id)
+    done_when = task.block(task.fetch()[1])[1].commands()
+    main, tree = task_tree(id)
+    with leftovers_moved(tree):
+        run_checks(main, tree, done_when, "refs/heads/main")
+
+
+@contextlib.contextmanager
+def land_lock(main, wait):
+    """Hold the repository's landing lock, waiting at most `wait` seconds for it."""
+    common = git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    deadline = time.monotonic() + wait
+    with open(Path(common) / "sr-land.lock", "w") as f:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise Refused(f"another landing did not finish within {wait}s")
+                time.sleep(0.1)
+        yield
+
+
+def require_clean_main(main):
+    """Raise Refused unless the main checkout is on `main` with nothing uncommitted."""
+    if worktrees()[0][1] != "refs/heads/main":
+        raise Refused(f"{main} is not on main")
+    if git(main, "status", "--porcelain"):
+        raise Refused(f"uncommitted changes in {main}")
+
+
+def squash(main, id, block):
+    """Fast-forward main to a checked squash of `sr/<id>` and return its commit.
+
+    The commit is built and tested detached in the task worktree, so main only ever
+    moves to a commit that passed; the worktree returns to its branch on any exit.
+    """
+    subject = block.value("commit").strip("`").strip()
+    covers = ", ".join(re.findall(r"AC-\d+", block.value("covers")))
+    if not subject or not covers:
+        raise Refused("the task needs commit: and covers:")
+    done_when = block.commands()
+    require_clean_main(main)
+    _, tree = task_tree(id)
+    if git(tree, "status", "--porcelain", "--untracked-files=all"):
+        raise Refused(f"uncommitted files in {tree}")
+    base = git(main, "rev-parse", "refs/heads/main")
+    tip = git(main, "rev-parse", f"refs/heads/sr/{id}")
+
+    def stop(signum, frame):
+        sys.exit(128 + signum)  # unwinds, so the worktree is restored
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        git(tree, "checkout", "-q", "--detach", base)
+        git(tree, "merge", "-q", "--squash", tip)
+        git(tree, "commit", "-q", "-m", f"{subject}\n\nTask: {id}\nCovers: {covers}")
+        commit = git(tree, "rev-parse", "HEAD")
+        with leftovers_moved(tree):
+            run_checks(main, tree, done_when, base)
+        if (git(tree, "rev-parse", "HEAD") != commit
+                or git(tree, "status", "--porcelain", "--untracked-files=no")):
+            raise Refused("the checks changed tracked files or HEAD")
+    finally:
+        git(tree, "checkout", "-q", "-f", f"sr/{id}")
+        signal.signal(signal.SIGTERM, previous)
+    require_clean_main(main)
+    if git(main, "rev-parse", "refs/heads/main") != base:
+        raise Refused("main moved while checking; run land again")
+    git(main, "merge", "-q", "--ff-only", "--no-overwrite-ignore", commit)
+    return commit
+
+
+def still_on_main(main, commit):
+    """True if re-applying `commit`'s changes to main would change nothing.
+
+    False on a conflict too: better to refuse than to report reverted work as done.
+    """
+    try:
+        tree = git(main, "merge-tree", "--write-tree", f"--merge-base={commit}^",
+                   "refs/heads/main", commit)
+    except Refused:
+        return False
+    return tree == git(main, "rev-parse", "refs/heads/main^{tree}")
+
+
+def land(id, wait):
+    """Land task `id`, then remove its worktree and mark it done. Never pushes.
+
+    Rerunning after a partial failure only finishes what was left undone.
+    """
+    task = Task(id)
+    (main, _), *_ = worktrees()
+    os.chdir(main)  # the caller's directory may be the worktree that gets removed
+    with land_lock(main, wait):
+        comments = task.fetch()[1]
+        block = task.block(comments)[1]
+        commit = git(main, "log", "-1", "--format=%H", f"--grep=^Task: {re.escape(id)}$",
+                     "refs/heads/main")
+        tip = branch_sha(main, f"refs/heads/sr/{id}")
+        if not commit or (tip and not merged(main, tip)):
+            commit = squash(main, id, block)
+        elif not still_on_main(main, commit):
+            raise Refused(f"{commit} landed {id}, but its changes are no longer on main "
+                          "(reverted or rewritten?)")
+        step = "worktree removal"
+        try:
+            remove(id)
+            step = "state: done"
+            task.set_state("done")
+            step = "the landing note"
+            text = f"landed {commit}"
+            if f"{id} · sr · {text}" not in (body for _, body in comments):
+                task.note("sr", text)
+        except (Refused, OSError) as e:
+            raise Refused(f"landed {commit}, but {step} was not done: {e}\n"
+                          f"rerun `sr land {id}` to finish")
+        print(f"landed {commit}")
+
+
 def task_id(value):
     """argparse type: `<key>-T<n>` or `<key>-B<n>`."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*-[TB]\d+", value):
@@ -325,6 +552,10 @@ def main():
         elif action == "note":
             command.add_argument("worker")
             command.add_argument("text")
+    groups.add_parser("check").add_argument("id", type=task_id)
+    command = groups.add_parser("land")
+    command.add_argument("id", type=task_id)
+    command.add_argument("--wait", type=int, default=300, metavar="SECONDS")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
     for action in ("create", "remove"):
         command = actions.add_parser(action)
@@ -346,6 +577,10 @@ def main():
                 task.set_state(args.state)
             else:
                 task.note(args.worker, args.text)
+        elif args.group == "check":
+            check(args.id)
+        elif args.group == "land":
+            land(args.id, args.wait)
         elif args.action == "create":
             print(create(args.id, args.start))
         else:
