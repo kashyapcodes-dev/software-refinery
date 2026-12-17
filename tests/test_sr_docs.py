@@ -307,3 +307,12 @@ def test_36_ac7_experiment_approval_is_recorded_and_fresh():
 
 def test_36_ac10_keep_or_revert_edit_ships_by_experiment_pr():
     has(DESK, "`decision` the same way: worktree `close-exp-<id>`, then sr-release")
+
+
+def test_36_ac4_experiment_pr_branch_stays_linear():
+    has(CLOSE, "Not yet pushed → `git rebase origin/main`", "never merge `main` in", "Pushed → leave it")
+
+
+def test_36_ac4_no_method_fits_asks_for_merge_commits():
+    has(CLOSE, "allow merge commits (PR <url>)", "holding an experiment commit, squash does not help",
+        "None fits → block as in step 5")

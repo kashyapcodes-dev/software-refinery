@@ -67,7 +67,7 @@ that result. Run `git -C <REPO> fetch origin`, then
    '[.allow_merge_commit,.allow_rebase_merge,.allow_squash_merge]'`; `gh pr merge <pr>` with the first
    allowed of `--merge`, `--rebase` (both keep task commits), `--squash`; with a sync merge on the branch
    (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`; holding an experiment commit never `--squash`; no allowed method fits → block "Awaiting Human: allow squash or merge commits
-   (PR <url>)". `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
+   (PR <url>)", but when holding an experiment commit, squash does not help: block "Awaiting Human: allow merge commits (PR <url>)". `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
    main. Tag the merged `origin/main` `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
    If `--ff-only` refuses (local main had commits of its own and the PR was rebase- or squash-merged):
    confirm `git diff main origin/main` is empty, tag a backup, then `git reset --mixed origin/main`
@@ -132,7 +132,7 @@ After APPROVED, lowest unmerged first. For each PR:
 3. `gh pr merge <pr> --match-head-commit <sha>` with an allowed method (the `allow_merge_commit` query in
    step 5): `--rebase`, else `--squash`, else `--merge`; a branch with a merge commit is never rebased, one
    holding an experiment commit never squashed.
-   None fits → block "Awaiting Human".
+   None fits → block as in step 5.
 
 ### Rerun and finish
 A rerun first runs `gh pr list --state all --json number,headRefName,state,headRefOid,mergeCommit --limit 200`
@@ -146,7 +146,8 @@ No tag, issue close or worktree removal until every stack PR is MERGED. Then: `m
 
 ## Experiment PRs
 For worktree `close-exp-<id>` (`tracker`, "Experiments"): no sync, QA, devlog, tag or issue close.
-1. `git fetch origin`; in the worktree, `git merge origin/main`. If
+1. `git fetch origin`. Not yet pushed → `git rebase origin/main` in the worktree (never merge `main` in: a
+   merge commit rules out `--rebase`). Pushed → leave it (no force push; the PR merge applies it to `main`). If
    `git -C <path> diff --name-only origin/main...HEAD` lists anything but `experiments/<id>.md` → block.
 2. `git push -u origin sr/close-exp-<id>`, `gh pr create --base main --head sr/close-exp-<id>`,
    then block "Awaiting Human: approve experiment <id> (PR <url> @ <sha>)", noted where `write-spec`,
