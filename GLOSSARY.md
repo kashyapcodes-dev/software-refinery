@@ -26,6 +26,8 @@ _Avoid:_ verifier (that's a worker that runs a scorer).
 
 **Milestone branch** — `sr/<key>`: collects a milestone's tasks; reviewed and tested as a whole, then merged to `main` at Gate 3.
 
+**Experiment** — a claimed improvement to the refinery, written as a hypothesis before its result is known and later given a verdict. One file, `experiments/<id>.md`.
+
 **Gate** — a point where work pauses for human approval before moving on.
 
 **Context** — always-on rules loaded into every session of a runtime, regardless of task.
