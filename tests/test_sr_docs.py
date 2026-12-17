@@ -296,3 +296,14 @@ def test_36_ac7_experiment_pr_path_agrees_with_push_and_main_rules():
         "pushes `sr/close-exp-<id>` (and deletes it) and merges its PR, which changes only `experiments/<id>.md`")
     has(DESK, "release branch (or an Experiment PR, `tracker`)")
     has(CLOSE, "Experiment PRs are exempt", "`sr/close-exp-<id>` (Experiment PRs)")
+
+
+def test_36_ac7_experiment_approval_is_recorded_and_fresh():
+    has(PM, "approves the draft only; the PR needs its own", "`exp-<id> · <worker> · `", "linked issue",
+        "never a new issue", "`## Log`", "`issue: none`")
+    has(CLOSE, "newer than that note", "`<sha>` is still the PR head", "`CHANGES:`",
+        "`issue: none` → no note: Human merges it himself")
+
+
+def test_36_ac10_keep_or_revert_edit_ships_by_experiment_pr():
+    has(DESK, "`decision` the same way: worktree `close-exp-<id>`, then sr-release")

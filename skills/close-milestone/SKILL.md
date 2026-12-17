@@ -149,9 +149,13 @@ For worktree `close-exp-<id>` (`tracker`, "Experiments"): no sync, QA, devlog, t
 1. `git fetch origin`; in the worktree, `git merge origin/main`. If
    `git -C <path> diff --name-only origin/main...HEAD` lists anything but `experiments/<id>.md` → block.
 2. `git push -u origin sr/close-exp-<id>`, `gh pr create --base main --head sr/close-exp-<id>`,
-   then block "Awaiting Human: approve experiment <id> (PR <url> @ <sha>)".
-3. After `APPROVED` (a rerun starts here): `gh pr merge <pr> --match-head-commit <sha>` with
-   `--merge` or `--rebase` as step 5 allows them; never `--squash`, neither fits → block. A moved
-   head voids the approval: ask again.
+   then block "Awaiting Human: approve experiment <id> (PR <url> @ <sha>)", noted where `write-spec`,
+   "Experiments", says. github with `issue: none` → no note: Human merges it himself (`--merge` or
+   `--rebase`); reply with the PR URL; a rerun finding it MERGED does step 4.
+3. A rerun starts here. Merge only on an `APPROVED` for `exp-<id>` newer than that note, while its
+   `<sha>` is still the PR head: `gh pr merge <pr> --match-head-commit <sha>` with `--merge` or
+   `--rebase` as step 5 allows them; never `--squash`, neither fits → block. A moved head voids the
+   approval: ask again. `CHANGES:` → edit in the worktree, commit, push, block again with the new head
+   (a frozen-field change is a new experiment, `tracker`: block and say so).
 4. `git fetch origin && git checkout main && git merge --ff-only origin/main`, then
    `git push origin --delete sr/close-exp-<id>` and `sr worktree remove close-exp-<id>`.
