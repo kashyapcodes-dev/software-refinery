@@ -96,7 +96,8 @@ class TestPush:
 
     @pytest.mark.parametrize("key, value", [
         ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.diff", "always"),
-        ("log.showSignature", "true"), ("core.attributesFile", "{tmp}/attributes")])
+        ("log.showSignature", "true"),
+        ("i18n.logOutputEncoding", "UTF-16"), ("core.attributesFile", "{tmp}/attributes")])
     def test_ac11_git_config_does_not_hide_a_secret(self, key, value):
         (self.tmp / "attributes").write_text("* -diff\n")
         self.git("config", key, value.format(tmp=self.tmp))
@@ -283,6 +284,15 @@ class TestPush:
         assert local() == before and tree.is_dir()
 
 
+def latin1_commit(case, repo):
+    """A commit in `repo` whose message is ISO-8859-1, as is git's output from then on."""
+    case.git(repo, "config", "i18n.commitEncoding", "ISO-8859-1")
+    (case.tmp / "message").write_bytes("feat: caf\u00e9".encode("latin-1"))
+    (repo / "latin").write_text("l\n")
+    case.git(repo, "add", "latin")
+    case.git(repo, "commit", "-q", "-F", str(case.tmp / "message"))
+
+
 class TestLandPublishes(LandCase):
     def land(self, id="24-T1", files=None):
         start = "sr/24" if self.git(self.repo, "branch", "--list", "sr/24") else "main"
@@ -376,6 +386,13 @@ class TestLandPublishes(LandCase):
         assert task["state"] == ("open" if secret else "closed")
         assert [self.target() in c for c in task.get("comments", [])] == ([] if secret else [True])
         assert self.git(self.origin, "for-each-ref", "refs/heads/sr/24-T1")
+
+    def test_ac2_non_utf8_commit_message_is_published(self):
+        self.worktree()
+        tree = self.tmp / "repo-wt" / "24-T1"
+        latin1_commit(self, tree)
+        self.again()
+        assert self.published() == self.target() and [p["head"] for p in self.prs()] == ["sr/24"]
 
     def test_ac2_milestone_on_main_publishes_nothing(self):
         self.commit(self.repo, {"old": "o\n"}, "feat: old\n\nTask: 24-T9\n")

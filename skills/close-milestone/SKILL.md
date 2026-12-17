@@ -68,7 +68,7 @@ that result. Run `git -C <REPO> fetch origin`, then
    close commit. Large with two or more groups: `sr push sr/close-<milestone>`, then Stacked PRs
    instead of the rest of this step. Else `sr push sr/close-<milestone> sr/<key>` (local `sr/<key>` stays
    put). Create one only if none is open (`gh pr list --head sr/<key> --state open`):
-   `gh pr create --base main --head sr/<key>`. Set `gh pr edit <pr> --title "docs(<milestone>): close <milestone>"
+   `gh pr create --base main --head sr/<key> --fill`. Set `gh pr edit <pr> --title "docs(<milestone>): close <milestone>"
    --body <release notes>`; a draft → `gh pr ready <pr>`. Note a summary and the PR URL, then block
    "Awaiting Human: approve closing <milestone> (PR <url> @ <head sha>)". Stop.
 5. A stack merges by Stacked PRs' Merge, then does what follows the merge here. After APPROVED, sync with main again; if it moved, the approval is void: sync and end
@@ -161,7 +161,7 @@ For worktree `close-exp-<id>` (`tracker`, "Experiments"): no sync, QA, devlog, t
    merge commit rules out `--rebase`). Pushed → leave it (no force push; the PR merge applies it to `main`). If
    `git -C <path> diff --name-only origin/main...HEAD` lists anything but `experiments/<id>.md` → block.
 2. `sr push sr/close-exp-<id>`. Reuse an open PR with that head (a draft already opened by a sweep:
-   `gh pr ready <pr>`); none → `gh pr create --base main --head sr/close-exp-<id>`.
+   `gh pr ready <pr>`); none → `gh pr create --base main --head sr/close-exp-<id> --fill`.
    Then block "Awaiting Human: approve experiment <id> (PR <url> @ <sha>)", noted where `write-spec`,
    "Experiments", says. github with `issue: none` → no note: Human merges it himself (`--merge` or
    `--rebase`); reply with the PR URL; a rerun finding it MERGED does step 4.

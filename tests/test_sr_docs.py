@@ -374,3 +374,10 @@ def test_37_ac10_status_sweeps_and_shows_stale_and_dirty():
 
 def test_37_ac14_uncommitted_files_are_never_done():
     has(TRACKER, "status --porcelain --untracked-files=all", "`BLOCKED: uncommitted files: <names>`")
+
+
+def test_every_gh_pr_create_has_a_title_and_body():
+    """Without them `gh pr create` fails when not interactive."""
+    calls = re.findall(r"`(gh pr create [^`]*)`", (ROOT / "skills/close-milestone/SKILL.md").read_text())
+    assert calls
+    assert all("--fill" in c or "--title" in c and "--body" in c for c in calls), calls

@@ -4,7 +4,7 @@ import json, os, shutil, subprocess, sys
 import pytest
 
 from test_sr_land import LandCase
-from test_sr_publish import SECRET
+from test_sr_publish import SECRET, latin1_commit
 
 
 class TestSweep(LandCase):
@@ -151,6 +151,35 @@ class TestSweep(LandCase):
         assert "held" in self.line(out, "sr/24-T1"), out
         assert not self.remote("sr/24-T1") and not self.remote("sr/24")
         assert self.remote("topic") == self.sha("topic") and self.heads() == ["topic"]
+
+    @pytest.mark.parametrize("declared", [True, False], ids=["encoding-header", "raw-bytes"])
+    def test_ac9_non_utf8_commit_message_does_not_abort_the_sweep(self, declared):
+        self.git(self.repo, "switch", "-qc", "a-latin", "main")
+        latin1_commit(self, self.repo)
+        if not declared:
+            raw = subprocess.run(["git", "-C", str(self.repo), "cat-file", "commit", "HEAD"],
+                                 capture_output=True, check=True).stdout
+            raw = raw.replace(b"encoding ISO-8859-1\n", b"")
+            sha = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-t", "commit",
+                                  "-w", "--stdin"], input=raw, capture_output=True,
+                                 check=True).stdout.decode().strip()
+            self.git(self.repo, "reset", "-q", "--soft", sha)
+            self.git(self.repo, "config", "--unset", "i18n.commitEncoding")
+        self.git(self.repo, "switch", "-q", "main")
+        self.branch("b-next")
+        out = self.publish()
+        assert self.remote("a-latin") == self.sha("a-latin"), out
+        assert self.remote("b-next") == self.sha("b-next"), out
+        assert [p["title"] for p in self.prs()] == ["feat: caf\u00e9" if declared else
+                                                    "feat: caf\ufffd", "feat: b-next"]
+
+    def test_ac9_unexpected_error_on_one_branch_does_not_stop_the_others(self):
+        self.branch("a-broken")
+        self.branch("b-next")
+        self.seed(prs=[self.pr("a-broken", "closed", oid=5)])  # a PR record no code expects
+        out = self.publish()
+        assert "not published" in self.line(out, "a-broken"), out
+        assert self.remote("b-next") == self.sha("b-next"), out
 
     def test_ac8_closed_pr_is_not_recreated(self):
         tip = self.branch("topic")
