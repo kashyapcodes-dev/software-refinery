@@ -228,3 +228,63 @@ def test_39_ac5_reviewer_judges_code_and_leaves_live_testing_to_qa():
         has(path, "from the code, tests and checks", "leave live testing of the product to QA")
     assert "Try one edge case" not in skill("review-task")
     assert "case you tried" not in skill("review-task")
+
+
+TRACKER, PM, DESK, CLOSE = (f"skills/{n}/SKILL.md"
+                            for n in ("tracker", "write-spec", "refinery", "close-milestone"))
+
+
+def test_36_ac2_experiments_live_in_one_file_and_are_opt_in():
+    has(TRACKER, "## Experiments", "`experiments/<id>.md`", "links its issue (or `none`)",
+        "Opt-in: none for a bug fix or feature that claims no improvement",
+        "`write-spec/templates/experiment.md`")
+
+
+def test_36_ac3_claimed_improvement_is_drafted_and_approved_with_the_spec():
+    has(PM, "claims an improvement", "`.refinery/<key>/experiment.md`",
+        "approve spec and experiment", "No claim → no draft")
+
+
+def test_36_ac4_experiment_is_frozen_before_the_build_and_never_squashed():
+    has(PM, "`experiments/<key>.md`", "docs(experiments): freeze <key>", "before any build commit")
+    has(DESK, "before sr-architect is dispatched")
+    has(TRACKER, "A PR holding an experiment commit is never squash-merged", "`--merge` or `--rebase`, else block")
+    text = skill("close-milestone")
+    assert text.count("holding an experiment commit") >= 2
+    assert "never `--squash`" in text
+
+
+def test_36_ac5_frozen_fields_checked_by_git_history():
+    has(TRACKER, "Frozen fields never change once committed", "a new experiment (`<id>-2`)",
+        "git log -p -- experiments/<id>.md")
+
+
+def test_36_ac6_one_evidence_type_bounds_the_claim():
+    has(TRACKER, "one of the template's three evidence types", "no stronger than it supports")
+
+
+def test_36_ac7_no_code_experiment_needs_approval_not_a_milestone():
+    has(PM, "no spec, no milestone", "`close-exp-<id>`", "block for approval")
+    has(DESK, "No-code experiment")
+    has(CLOSE, "## Experiment PRs", "git push -u origin sr/close-exp-<id>", "gh pr create --base main",
+        "Awaiting Human: approve experiment <id>", "--match-head-commit <sha>",
+        "anything but `experiments/<id>.md` → block")
+
+
+def test_36_ac8_close_leaves_the_experiment_running():
+    has(CLOSE, "stays `running`", "never waits for a verdict")
+
+
+def test_36_ac9_verdict_only_when_human_asks():
+    has(DESK, "record the result", "no worker records a verdict unasked",
+        "`pass`, `fail` or `inconclusive`", "`status: concluded`")
+
+
+def test_36_ac10_keep_or_revert_is_humans_call():
+    has(DESK, "ask Human: keep or revert", "`decision`", "on the verdict alone")
+
+
+def test_36_ac11_status_lists_running_experiments():
+    has(TRACKER, "`status: running` = open")
+    has(DESK, "git -C <REPO> grep -E '^status:' <ref> -- experiments", "`sr/*`",
+        "omit any concluded on some ref")

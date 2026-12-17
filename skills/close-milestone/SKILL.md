@@ -1,7 +1,7 @@
 ---
 name: close-milestone
 description: Use when QA passed. Closes a milestone via PR, Gate 3, tag.
-version: 0.5.1
+version: 0.6.0
 metadata:
   hermes:
     tags: [sdlc, release, devlog, trunk-based]
@@ -16,6 +16,10 @@ Wherever this skill runs checks by hand, report them per `tracker`'s test-output
 
 A rerun whose close PR is MERGED (`gh pr view sr/close-<milestone> --json state`) skips the sync and
 steps 1-4: go to step 5 and do only what follows the merge. A stack reruns per Stacked PRs.
+
+A milestone's experiment stays `running`: close never waits for a verdict. A PR is holding an
+experiment commit when `git -C <REPO> diff --name-only origin/main...<head> -- experiments` prints
+any: then never `--squash` (`tracker`, "Experiments").
 
 ## Sync with main
 The branch going to Gate 3 must include the current `main`, with checks, review and QA passed on
@@ -62,7 +66,7 @@ that result. Run `git -C <REPO> fetch origin`, then
    `DONE` (step 2 sees the stale head on the next run). Else, if `gh pr view <pr> --json baseRefName` shows the base is not `main` → block. Pick a merge method the repo allows: `gh api repos/{owner}/{repo} --jq
    '[.allow_merge_commit,.allow_rebase_merge,.allow_squash_merge]'`; `gh pr merge <pr>` with the first
    allowed of `--merge`, `--rebase` (both keep task commits), `--squash`; with a sync merge on the branch
-   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`; no allowed method fits → block "Awaiting Human: allow squash or merge commits
+   (`git -C <REPO> log --merges --oneline origin/main..sr/close-<milestone>` prints any) never `--rebase`; holding an experiment commit never `--squash`; no allowed method fits → block "Awaiting Human: allow squash or merge commits
    (PR <url>)". `git fetch origin && git checkout main && git merge --ff-only origin/main`; run the checks on
    main. Tag the merged `origin/main` `git tag -a <milestone> -m "<milestone> complete"` and `git push origin <milestone>`.
    If `--ff-only` refuses (local main had commits of its own and the PR was rebase- or squash-merged):
@@ -126,7 +130,8 @@ After APPROVED, lowest unmerged first. For each PR:
 2. `gh pr edit <pr> --base main`, re-read with `gh pr view <pr> --json baseRefName`; base is not `main` →
    do not merge; block.
 3. `gh pr merge <pr> --match-head-commit <sha>` with an allowed method (the `allow_merge_commit` query in
-   step 5): `--rebase`, else `--squash`, else `--merge`; a branch with a merge commit is never rebased.
+   step 5): `--rebase`, else `--squash`, else `--merge`; a branch with a merge commit is never rebased, one
+   holding an experiment commit never squashed.
    None fits → block "Awaiting Human".
 
 ### Rerun and finish
@@ -138,3 +143,15 @@ No tag, issue close or worktree removal until every stack PR is MERGED. Then: `m
 `git diff --quiet origin/main <approved top head>` (else block); tag, close the issue (name every PR);
 `git push origin --delete <branch>` for each stack branch and `sr/close-<milestone>` (already gone is fine);
 `sr worktree remove` as in step 5, and `git -C <REPO> worktree remove <REPO>-wt/stack-<milestone>`.
+
+## Experiment PRs
+For worktree `close-exp-<id>` (`tracker`, "Experiments"): no sync, QA, devlog, tag or issue close.
+1. `git fetch origin`; in the worktree, `git merge origin/main`. If
+   `git -C <path> diff --name-only origin/main...HEAD` lists anything but `experiments/<id>.md` → block.
+2. `git push -u origin sr/close-exp-<id>`, `gh pr create --base main --head sr/close-exp-<id>`,
+   then block "Awaiting Human: approve experiment <id> (PR <url> @ <sha>)".
+3. After `APPROVED` (a rerun starts here): `gh pr merge <pr> --match-head-commit <sha>` with
+   `--merge` or `--rebase` as step 5 allows them; never `--squash`, neither fits → block. A moved
+   head voids the approval: ask again.
+4. `git fetch origin && git checkout main && git merge --ff-only origin/main`, then
+   `git push origin --delete sr/close-exp-<id>` and `sr worktree remove close-exp-<id>`.

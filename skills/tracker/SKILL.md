@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.4.2
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -81,6 +81,17 @@ Task block: title, `commit:` message, `depends_on:` (task ids like `T1`), `cover
 done. Create missing labels with `gh label create`. Only those adding blocks or judging a whole
 milestone (architect, reviewer, QA) read the whole Tasks comment; before adding a task, they read
 it and skip duplicates.
+
+## Experiments
+`experiments/<id>.md` records a claimed improvement and links its issue (or `none`); `<id>` = spec
+key or slug. Opt-in: none for a bug fix or feature that claims no improvement. Template:
+`write-spec/templates/experiment.md`.
+- Frozen fields never change once committed; a change is a new experiment (`<id>-2`). Check with
+  `git log -p -- experiments/<id>.md`.
+- Declare one of the template's three evidence types up front; claim no stronger than it supports.
+- A PR holding an experiment commit is never squash-merged, which would lose the freeze order
+  (`--merge` or `--rebase`, else block).
+- `status: running` = open.
 
 ## Every worker run
 - Your prompt names REPO (absolute path) and the task id. Read the task and the repo's
