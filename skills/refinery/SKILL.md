@@ -43,7 +43,7 @@ Rules: `tracker`, "Experiments".
 - "record the result", only when Human asks (no worker records a verdict unasked): dispatch sr-pm
   to add `evidence`, `result`, `verdict` (`pass`, `fail` or `inconclusive`) and `status: concluded`
   in worktree `close-exp-<id>` (file not on `main` yet → block), then sr-release.
-- `fail` or `inconclusive`: ask Human: keep or revert, and have sr-pm record it in `decision`.
+- `fail` or `inconclusive`: ask Human: keep or revert, and have sr-pm record it in `decision` the same way: worktree `close-exp-<id>`, then sr-release.
   Nothing is reverted or kept on the verdict alone; a revert is new work.
 
 ## Where writes go

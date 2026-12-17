@@ -39,4 +39,6 @@ Rules: `tracker`, "Experiments".
 - On `APPROVED`: `sr worktree create <key>`, commit the draft there as `experiments/<key>.md`
   ("docs(experiments): freeze <key>") before any build commit; leave the worktree clean.
 - No code change (no spec, no milestone): draft, block for approval, then commit it as
-  `experiments/<id>.md` in worktree `close-exp-<id>`, for sr-release.
+  `experiments/<id>.md` in worktree `close-exp-<id>`, for sr-release. This approves the draft only; the PR needs its own.
+  Block and approval notes (`exp-<id> · <worker> · `) go on the linked issue (`gh issue comment`; never a new issue);
+  local tracker: under `## Log` in `.refinery/<id>/experiment.md`; github with `issue: none`: ask in your reply.
