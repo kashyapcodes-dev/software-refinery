@@ -56,6 +56,38 @@ class TestPush:
     def assert_finding(self, out, where):
         assert "github-pat" in out and where in out, out
 
+    @pytest.mark.parametrize("name, data", [
+        (SECRET, "x\n"), (f"{SECRET}/conf", "x\n"), (f"d/{SECRET}", ""),
+        (f"caf\u00e9\t{SECRET}", "x\n"), (SECRET, f"token = {SECRET}\n")],
+        ids=["file", "directory", "empty-file", "quoted", "name-and-content"])
+    @pytest.mark.parametrize("removed", [False, True], ids=["kept", "removed-later"])
+    def test_ac11_a_secret_as_a_file_name_is_refused(self, name, data, removed):
+        (self.repo / name).parent.mkdir(exist_ok=True)
+        self.commit({name: data})
+        if removed:
+            (self.repo / name).unlink()
+            self.commit({})
+        self.assert_finding(self.refused("work"), "a file")
+
+    def test_ac11_a_secret_as_a_renamed_to_name_is_refused(self):
+        (self.repo / "base").rename(self.repo / SECRET)
+        self.git("config", "diff.renames", "true")
+        self.commit({})
+        self.assert_finding(self.refused("work"), "a file name")
+
+    def test_ac11_allowed_paths_cover_file_names(self):
+        self.on_main({".gitleaksignore": "allow:github-pat:ghp_.*\n"})
+        self.commit({SECRET: "x\n"})
+        r = self.sr("work")
+        assert r.returncode == 0, r.stderr
+
+    @pytest.mark.parametrize("args", [(f"sr/{SECRET}",), ("work", f"sr/{SECRET}"),
+                                      ("main", SECRET)],
+                             ids=["own-name", "pushed-as", "no-new-commits"])
+    def test_ac11_a_secret_as_the_branch_name_is_refused(self, args):
+        self.git("branch", f"sr/{SECRET}")
+        self.assert_finding(self.refused(*args), "the branch name")
+
     ALLOW_ALL = '[[rules]]\nid = "none"\nregex = "zzzzzzzz"\n'
 
     @pytest.mark.parametrize("var", ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"])

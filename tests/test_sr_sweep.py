@@ -91,6 +91,12 @@ class TestSweep(LandCase):
         assert "not published yet" in self.line(out, "topic"), out
         assert not self.remote("topic") and not self.prs()
 
+    def test_ac11_a_secret_as_the_branch_name_is_reported_without_it(self):
+        tip = self.branch(f"sr/{SECRET}", {"a": "a\n"}, message="feat: a")
+        out = self.publish()  # `sweep` asserts that SECRET is not printed
+        assert f"a branch at {tip[:12]}" in out and "in the branch name" in out, out
+        assert not self.git(self.origin, "for-each-ref", "refs/heads/sr") and not self.prs()
+
     def test_ac6_squash_merged_branch_not_listed(self):
         self.branch("done", {"a": "a\n"})
         self.git(self.repo, "switch", "-qc", "elsewhere", "main")

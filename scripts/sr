@@ -703,6 +703,10 @@ def git_bytes(*args, env=None, input=None):
     return r.stdout
 
 
+class BranchNameSecret(Refused):
+    """The name to publish under holds a secret, so no report may print it."""
+
+
 UNREADABLE = "the secret scan could not read every outgoing commit; nothing pushed"
 # What may stand between `diff --git` and a file's first hunk in git's patch format.
 FILE_HEADER = re.compile(rb"(index |--- |\+\+\+ |old mode |new mode |new file mode |deleted file mode "
@@ -713,7 +717,8 @@ HUNK_HEADER = re.compile(rb"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 def outgoing_content(revisions):
     """What the commits in `revisions` add: (commit, path, first line, bytes) blocks.
 
-    One block per run of added lines, and one per commit message, whose path is None.
+    One block per run of added lines, one per commit message, whose path is None, and
+    one per added path name, whose first line is None and whose bytes are the name.
     No git setting can leave an added line out: the diff is plumbing, the user's and
     the environment's diff settings are cut off, and every line of the output must be
     accounted for, or the scan is Refused.
@@ -765,7 +770,23 @@ def outgoing_content(revisions):
     # A hunk cut short or an unread commit must not pass as clean.
     if old or new or set(expected.decode().split()) != {c for c, *_ in blocks}:
         raise Refused(UNREADABLE)
-    return [(c, p, n, b"\n".join(lines) + b"\n") for c, p, n, lines in blocks if lines]
+    # Path names separately: an empty or binary file's name is in no hunk above.
+    # Without rename detection, a new name is always an added one.
+    names = git_bytes(
+        "-c", "core.quotePath=false", "diff-tree", "--stdin", "--format=commit %H",
+        "--root", "-r", "-m", "--no-renames", "--diff-filter=A", "--name-status",
+        "--no-relative", "--ignore-submodules=none", "--encoding=UTF-8", env=env,
+        input=expected)
+    added = {}  # a dict, to drop what -m repeats for each parent of a merge
+    for line in names.removesuffix(b"\n").split(b"\n"):
+        if line.startswith(b"commit "):
+            commit = line.split()[1].decode()
+        elif line.startswith(b"A\t"):
+            added[commit, line[2:].strip(b'"')] = None
+        elif line:
+            raise Refused(UNREADABLE)
+    return ([(c, p, n, b"\n".join(lines) + b"\n") for c, p, n, lines in blocks if lines]
+            + [(c, name.decode(errors="replace"), None, name) for c, name in added])
 
 
 def gitleaks(files):
@@ -833,35 +854,47 @@ False positive? Only .gitleaksignore on origin's main (changed through a PR) acc
   allow:<rule>:<path regex>     that rule in every file whose whole path matches"""
 
 
-def scan(revisions, base):
-    """Refused if the files or message of any commit in `revisions` hold a secret.
+def scan(revisions, base, branch):
+    """Refused if `branch`, or any commit in `revisions`, holds a secret.
 
-    A finding in a file is a false positive if `false_positives(base)` accepts it.
+    Of a commit, its message, added lines and added path names count. A finding in a
+    file or its name is a false positive if `false_positives(base)` accepts it.
     """
-    blocks = outgoing_content(revisions)
-    if not blocks:
-        return
+    blocks = [*outgoing_content(revisions), (None, None, None, os.fsencode(branch))]
     # gitleaks' default allowlists skip whole paths (vendor/, lockfiles, images, ...), and
     # some of its rules need one. So every block is scanned as `<i>/_`, which no allowlist
-    # matches, and a file's also under its own base name, without the directories.
+    # matches, and a file's lines also under its base name, without the directories.
     files = {}
-    for i, (_, path, _, data) in enumerate(blocks):
+    for i, (_, path, first, data) in enumerate(blocks):
         files[f"{i}/_"] = data
-        if path:
+        if path and first:
             files[f"{i}/{os.path.basename(path)}"] = data
-    (ignored, allowed), lines, in_file = false_positives(base), set(), False
+    ignored, allowed = false_positives(base)
+    found = []
     for rule, name, line in gitleaks(files):
         commit, path, first, _ = blocks[int(name.split("/")[0])]
-        number = first + line - 1
+        number = first and first + line - 1
         entry = f"{path}:{rule}:{number}"
-        if path and (entry in ignored or f"{commit}:{entry}" in ignored
+        if path and (number and (entry in ignored or f"{commit}:{entry}" in ignored)
                      or any(r == rule and p.fullmatch(path) for r, p in allowed)):
             continue
-        in_file = in_file or path is not None
-        lines.add(f"  {rule} in {path or 'commit message'} at {commit[:12]}, line {number}")
-    if lines:
-        help = [FALSE_POSITIVE_HELP] if in_file else []
-        raise Refused("\n".join(["secrets found; nothing pushed", *sorted(lines), *help]))
+        found.append((rule, commit, path, number))
+    if not found:
+        return
+    unprintable = {path for _, _, path, number in found if path and not number}
+    lines = set()
+    for rule, commit, path, number in found:
+        if not commit:
+            lines.add(f"  {rule} in the branch name")
+        elif path and not number:
+            lines.add(f"  {rule} in a file name at {commit[:12]}")
+        else:
+            where = ("a file whose name holds a secret" if path in unprintable
+                     else path or "commit message")
+            lines.add(f"  {rule} in {where} at {commit[:12]}, line {number}")
+    help = [FALSE_POSITIVE_HELP] if any(path for _, _, path, _ in found) else []
+    error = BranchNameSecret if any(not commit for _, commit, _, _ in found) else Refused
+    raise error("\n".join(["secrets found; nothing pushed", *sorted(lines), *help]))
 
 
 def publish(src, branch=None):
@@ -912,7 +945,7 @@ def publish(src, branch=None):
         theirs = f"{base}..{ref}" if base else ref  # what the held branch alone holds
         if outgoing & set(git(".", "--no-replace-objects", "rev-list", theirs).split()):
             raise Refused(f"{branch} contains commits of the held branch {name}")
-    scan(revisions, base)
+    scan(revisions, base, branch)
     try:
         git(".", "push", "-q", "--no-follow-tags", "--recurse-submodules=no", "origin",
             f"{sha}:refs/heads/{branch}")
@@ -1071,7 +1104,10 @@ def sweep(act):
         try:
             line = sweep_branch(repo, short(ref), sha, base, act)
         except Exception as e:  # whatever it is, the other branches still get their turn
-            line = f"{short(ref)} [{age(sha)}]: not published: {e}"
+            name = short(ref)
+            if isinstance(e, BranchNameSecret):
+                name = f"a branch at {sha[:12]} (name not shown)"
+            line = f"{name} [{age(sha)}]: not published: {e}"
         if line:
             quiet = False
             print(line, flush=True)
