@@ -139,6 +139,19 @@ class TestSweep(LandCase):
         assert "held" in self.line(out, "on-top"), out
         assert not self.remote("sr/release-gate") and not self.remote("on-top") and not self.prs()
 
+    def test_ac7_task_branch_forked_from_a_held_milestone_is_not_published(self):
+        self.branch("sr/24")
+        self.branch("sr/24-T1", start="sr/24")
+        self.branch("topic")
+        self.git(self.repo, "switch", "-q", "sr/24")
+        self.commit(self.repo, {"later": "l\n"})
+        self.git(self.repo, "switch", "-q", "main")
+        self.git(self.repo, "config", "branch.sr/24.srpublish", "false")
+        out = self.publish()
+        assert "held" in self.line(out, "sr/24-T1"), out
+        assert not self.remote("sr/24-T1") and not self.remote("sr/24")
+        assert self.remote("topic") == self.sha("topic") and self.heads() == ["topic"]
+
     def test_ac8_closed_pr_is_not_recreated(self):
         tip = self.branch("topic")
         self.seed(prs=[self.pr("topic", "closed", oid=tip)])

@@ -245,6 +245,28 @@ class TestPush:
         self.commit({"b": "b\n"})
         assert "held" in self.refused(*push)
 
+    def test_ac7_branch_forked_from_earlier_held_work_is_refused(self):
+        self.git("checkout", "-q", "-b", "held")
+        self.commit({"a": "a\n"})
+        self.git("branch", "fork")
+        self.commit({"b": "b\n"})
+        self.git("config", "branch.held.srpublish", "false")
+        self.git("checkout", "-q", "fork")
+        self.commit({"c": "c\n"})
+        for push in (["fork"], ["fork", "other"]):
+            assert "held" in self.refused(*push)
+
+    def test_ac7_branch_sharing_only_main_history_with_a_held_one_is_published(self):
+        self.commit({"old": "o\n"})
+        self.git("push", "-q", "origin", "work:main")
+        self.git("checkout", "-q", "-b", "held")
+        self.commit({"a": "a\n"})
+        self.git("config", "branch.held.srpublish", "false")
+        self.git("checkout", "-q", "work")
+        self.commit({"b": "b\n"})
+        r = self.sr("work")
+        assert r.returncode == 0, r.stderr
+
     def test_ac13_nothing_local_is_removed(self):
         self.commit({"a": "a\n"})
         tree = self.tmp / "tree"
