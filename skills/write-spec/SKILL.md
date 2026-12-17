@@ -1,7 +1,7 @@
 ---
 name: write-spec
 description: sr-pm skill. Turns a spec's idea.md into a short, testable spec with numbered Given/When/Then acceptance criteria, records it in the tracker, then blocks for Human's approval (Gate 1).
-version: 0.5.1
+version: 0.6.0
 metadata:
   hermes:
     tags: [sdlc, spec, product]
@@ -16,7 +16,7 @@ Write only in this spec's `.refinery/<key>/` folder, or for repo files in the wo
    has its own spec convention (for example `docs/specs/M*/SPEC.md` with a format README),
    write the spec there, in the worktree, in that format. Otherwise use `.refinery/<key>/spec.md` from `templates/spec.md` (in this skill's folder).
 2. Is this a re-run? An `APPROVED` note: mark the spec approved (status line or
-   frontmatter), then end `DONE`. A `CHANGES:` note: apply exactly what he asked,
+   frontmatter), commit any experiment draft (below), then end `DONE`. A `CHANGES:` note: apply exactly what he asked,
    then go to step 5.
 3. Ask at most 5 questions, and only ones whose answer changes **what** gets built. If any is
    critical, write them under "Open questions" and
@@ -30,3 +30,13 @@ Write only in this spec's `.refinery/<key>/` folder, or for repo files in the wo
    record `spec_issue` in `.refinery/<key>/spec.md`. The spec posted to a GitHub issue (comment or body) has no frontmatter block; the local `spec.md` keeps it (`sr` reads `tracker`, `spec_issue`). A spec file in the repo (docs/) is committed on
    the milestone branch (`sr worktree create <key>`), so the milestone review covers it. `.refinery/` stays uncommitted. Note a 5-line summary, then
    block "Awaiting Human: approve spec (<issue or path>)".
+
+## Experiments
+Rules: `tracker`, "Experiments".
+- The idea claims an improvement → also draft `.refinery/<key>/experiment.md` from
+  `templates/experiment.md` (uncommitted; `CHANGES:` revises it too), put it in the Gate 1 note and
+  block asking to approve spec and experiment. No claim → no draft.
+- On `APPROVED`: `sr worktree create <key>`, commit the draft there as `experiments/<key>.md`
+  ("docs(experiments): freeze <key>") before any build commit; leave the worktree clean.
+- No code change (no spec, no milestone): draft, block for approval, then commit it as
+  `experiments/<id>.md` in worktree `close-exp-<id>`, for sr-release.

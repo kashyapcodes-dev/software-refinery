@@ -1,7 +1,7 @@
 ---
 name: refinery
 description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build → review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
-version: 0.4.1
+version: 0.5.0
 metadata:
   hermes:
     tags: [sdlc, orchestration, software-refinery]
@@ -36,6 +36,16 @@ ready tasks in parallel only if independent.
 - Verify merges from `git log sr/<key>` and the tracker, not from a worker's prose; a note can claim a task merged that didn't.
 - Before dispatching a wave, `git status` the main checkout: uncommitted skill edits there can block Gate 3 ("main checkout is dirty"); commit or ask.
 
+## Experiments
+Rules: `tracker`, "Experiments".
+- Gate 1 of a spec with an experiment draft: sr-pm commits it before sr-architect is dispatched.
+- No-code experiment, on Human's request: sr-pm (`write-spec`), then sr-release.
+- "record the result", only when Human asks (no worker records a verdict unasked): dispatch sr-pm
+  to add `evidence`, `result`, `verdict` (`pass`, `fail` or `inconclusive`) and `status: concluded`
+  in worktree `close-exp-<id>` (file not on `main` yet → block), then sr-release.
+- `fail` or `inconclusive`: ask Human: keep or revert, and have sr-pm record it in `decision`.
+  Nothing is reverted or kept on the verdict alone; a revert is new work.
+
 ## Where writes go
 You and every worker: create or reuse a worktree before writing anything for a spec, issue or
 feature (see `tracker`), or write in that spec's `.refinery/<key>/`. Never edit the main checkout.
@@ -66,6 +76,8 @@ For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
 ## Status ("refinery status")
 Read each project's tracker. One line per project:
 `<slug> · <milestone> · done/doing/todo/blocked · sr/<key> @ <short sha> · oldest blocker`.
+List each running experiment: for `main` and each `sr/*` branch as `<ref>`,
+`git -C <REPO> grep -E '^status:' <ref> -- experiments`; omit any concluded on some ref.
 Then **one** next action: open gates first, then review loops that are stuck, then nothing.
 
 ## Approve / request changes
