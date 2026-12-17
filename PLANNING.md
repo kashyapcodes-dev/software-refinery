@@ -50,6 +50,7 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D18 | One scorer script; `--scorer` picks the rubric, prompt and score names from a table in the script. |
 | D19 | `sr-architect` designs twice: two fresh-context drafts under different constraints, then comparison and synthesis. A stdlib structure check gates plan approval. |
 | D20 | One review per milestone. Tasks merge into `sr/<key>` on green checks; review and QA cover that branch; `main` changes only at Gate 3. |
+| D21 | uv for development only: `pyproject.toml` + `uv.lock` run the tests. Using the refinery needs no uv. |
 
 ---
 

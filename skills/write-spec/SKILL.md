@@ -1,7 +1,7 @@
 ---
 name: write-spec
 description: sr-pm skill. Turns a spec's idea.md into a short, testable spec with numbered Given/When/Then acceptance criteria, records it in the tracker, then blocks for Human's approval (Gate 1).
-version: 0.5.0
+version: 0.5.1
 metadata:
   hermes:
     tags: [sdlc, spec, product]
@@ -27,6 +27,6 @@ Write only in this spec's `.refinery/<key>/` folder, or for repo files in the wo
 5. Publish per `tracker`: github → if the idea came from an existing issue, post the spec as a
    comment on that issue and label it; never open a new one. Only with no source issue, create or
    update the single `sr:spec` issue (the only issue; all approvals, changes and tasks go on it) with the spec and
-   record `spec_issue` in `.refinery/<key>/spec.md`. A spec file in the repo (docs/) is committed on
+   record `spec_issue` in `.refinery/<key>/spec.md`. The spec posted to a GitHub issue (comment or body) has no frontmatter block; the local `spec.md` keeps it (`sr` reads `tracker`, `spec_issue`). A spec file in the repo (docs/) is committed on
    the milestone branch (`sr worktree create <key>`), so the milestone review covers it. `.refinery/` stays uncommitted. Note a 5-line summary, then
    block "Awaiting Human: approve spec (<issue or path>)".
