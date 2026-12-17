@@ -1,7 +1,7 @@
 ---
 name: review-task
 description: sr-reviewer skill. Once every task of a milestone is merged, reviews the whole milestone branch cold against the spec, tests, security, scope and clarity; blocker and major findings become bug tasks, minor ones are recorded. Re-reviews cover only new changes. Never merges.
-version: 0.5.2
+version: 0.5.3
 metadata:
   hermes:
     tags: [sdlc, code-review, git, trunk-based]
@@ -32,7 +32,8 @@ Then run in the milestone worktree:
    (`git -C <path> status --porcelain` empty; move stray files to `.refinery/<key>/`), else
    `sr land` refuses bug-task merges.
 3. **Check, in this order:**
-   1. Correctness: does each AC of the spec actually hold? Try one edge case per AC.
+   1. Correctness: does each AC of the spec actually hold? Judge it from the code, tests and
+      checks, and leave live testing of the product to QA. Trace one edge case per AC.
    2. Tests: do they check behaviour, would they fail if the code were wrong, and are they
       named with AC ids?
    3. Repo rules: CLAUDE.md non-negotiables, TypeScript strictness, no stray .js, the
@@ -53,7 +54,7 @@ Then run in the milestone worktree:
         ten-finding cap). The design grade and score never create a bug task. A defect you
         find under 3.1-3.5 keeps its severity even if a design check also flags it.
 4. **Findings:** `S<n> · blocker|major|minor · file:line · issue · why`. Ten at most. Point a
-   direction; don't rewrite. A covered AC that fails in any case you tried is at least major,
+   direction; don't rewrite. A covered AC that fails in any case you checked is at least major,
    however small its impact.
 5. **Bugs.** Each blocker or major finding becomes a `B<n>` task (block format and hand-edit
    rule in `tracker`: title, `commit:` message, `depends_on:`, `covers:` at least one AC id, `do:` with

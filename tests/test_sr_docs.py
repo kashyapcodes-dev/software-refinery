@@ -191,3 +191,40 @@ def test_25_ac3_test_output_is_pass_fail_plus_failing_lines():
 @pytest.mark.parametrize("name", ["implement-task", "review-task", "qa-verify", "close-milestone"])
 def test_25_ac3_skills_that_run_tests_point_at_the_rule(name):
     assert "`tracker`'s test-output rule" in skill(name)
+
+
+QA = ("skills/qa-verify/SKILL.md", "workers/sr-qa/worker.md")
+
+
+def test_39_ac1_qa_evidence_comes_from_running_the_product():
+    has(QA[0], "For **each** AC id", "running the real product from that clone", "the way its user would",
+        "CLI, browser, disposable database", "reading what ships")
+    has(QA[1], "running the real product")
+
+
+def test_39_ac2_a_passing_test_run_is_not_evidence():
+    has(QA[0], "A passing test or check run alone is not evidence",
+        "only where the AC is about that run itself")
+    has(QA[1], "passing tests alone are not evidence")
+
+
+def test_39_ac3_unverifiable_acs_have_one_label_and_are_listed_in_the_pass_note():
+    has(QA[0], 'marked "not verifiable locally" with the reason', "That is not a pass",
+        '"QA pass @ <sha>" that lists the ⏸ AC ids')
+    for path in QA:
+        text = read(path)
+        for other in ("until pushed", "not-verifiable-locally", "has failed"):
+            assert other not in text, (path, other)
+
+
+def test_39_ac4_qa_never_deploys_or_touches_production():
+    has(QA[0], "Never deploy, and never touch production systems, services or data",
+        'An AC that needs production is "not verifiable locally"')
+    has(QA[1], "never deploy or touch production")
+
+
+def test_39_ac5_reviewer_judges_code_and_leaves_live_testing_to_qa():
+    for path in ("skills/review-task/SKILL.md", "workers/sr-reviewer/worker.md"):
+        has(path, "from the code, tests and checks", "leave live testing of the product to QA")
+    assert "Try one edge case" not in skill("review-task")
+    assert "case you tried" not in skill("review-task")
