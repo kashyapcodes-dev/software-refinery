@@ -783,8 +783,14 @@ def scan(revisions, base):
     blocks = outgoing_content(revisions)
     if not blocks:
         return
-    files = {f"{i}/{os.path.basename(path) if path else '_'}": data
-             for i, (_, path, _, data) in enumerate(blocks)}
+    # gitleaks' default allowlists skip whole paths (vendor/, lockfiles, images, ...), and
+    # some of its rules need one. So every block is scanned as `<i>/_`, which no allowlist
+    # matches, and a file's also under its own base name, without the directories.
+    files = {}
+    for i, (_, path, _, data) in enumerate(blocks):
+        files[f"{i}/_"] = data
+        if path:
+            files[f"{i}/{os.path.basename(path)}"] = data
     ignored, lines = false_positives(base), set()
     for rule, name, line in gitleaks(files):
         commit, path, first, _ = blocks[int(name.split("/")[0])]

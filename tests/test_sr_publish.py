@@ -111,6 +111,22 @@ class TestPush:
         grafts.write_text(f"{self.git('rev-parse', 'HEAD')} {self.git('rev-parse', 'main')}\n")
         assert secret[:12] in self.refused("work", env={"GIT_GRAFT_FILE": str(grafts)})
 
+    @pytest.mark.parametrize("path", [
+        "vendor/github.com/x/conf", "node_modules/x/conf", "package-lock.json", "poetry.lock",
+        "yarn.lock", "gradlew", "logo.png", "paper.pdf", "data.bin", "app.min.js", "go.sum",
+        "gitleaks.toml", "a dir/q\"uote.svg"])
+    def test_ac11_secret_under_a_default_allowlisted_path(self, path):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        self.commit({path: f"token = {SECRET}\n"})
+        self.assert_finding(self.refused("work"), os.path.basename(path).split('"')[-1])
+
+    def test_ac11_path_specific_rule_under_an_allowlisted_directory(self):
+        (self.repo / "node_modules").mkdir()
+        self.commit({"node_modules/nuget.config":
+                     '<add key="Password" value="hT7$kq2LmZ9x" />\n'})
+        out = self.refused("work")
+        assert "nuget-config-password" in out, out
+
     def test_clean_branch_is_published(self):
         self.commit({"a": "a\n"})
         r = self.sr("work")
