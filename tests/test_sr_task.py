@@ -10,7 +10,7 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
 
 # Serves the issue in $FAKE_GH; "page"/"delay"/"drop" in that file shape its behaviour.
 FAKE_GH = r'''
-import fcntl, json, os, sys, time
+import fcntl, json, os, subprocess, sys, time
 path, args = os.environ["FAKE_GH"], sys.argv[1:]
 
 def locked(change=None):
@@ -54,8 +54,17 @@ elif args[:2] == ["pr", "list"]:
     if data.get("pr_error"):
         sys.exit("HTTP 502")
     state = opts.get("--state", "open")
-    print(json.dumps([{"number": p["number"], "headRefName": p["head"],
-                       "isCrossRepository": p.get("fork", False)}
+
+    def oid(p):
+        """The PR's recorded head, else the branch's tip on $FAKE_ORIGIN."""
+        if "oid" in p or "FAKE_ORIGIN" not in os.environ:
+            return p.get("oid", "")
+        return subprocess.run(["git", "-C", os.environ["FAKE_ORIGIN"], "rev-parse", "-q",
+                               "--verify", "refs/heads/" + p["head"]],
+                              capture_output=True, text=True).stdout.strip()
+
+    print(json.dumps([{"number": p["number"], "headRefName": p["head"], "headRefOid": oid(p),
+                       "state": p["state"].upper(), "isCrossRepository": p.get("fork", False)}
                       for p in data.get("prs", [])
                       if opts.get("--head", p["head"]) == p["head"]
                       and state in ("all", p["state"])]))
