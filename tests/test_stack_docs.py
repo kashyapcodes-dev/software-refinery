@@ -87,7 +87,7 @@ def test_ac1_refinery_and_worker_text_match():
 
 def test_ac3_top_restack_merges_the_close_branch_before_pushing():
     ordered("merge the head below", "`git merge origin/sr/close-<milestone>`",
-            "`git push origin HEAD:refs/heads/<branch>`")
+            "push HEAD <branch>`")
 
 
 def test_ac7_expected_main_is_the_last_merge_under_this_approval_else_the_noted_sha():

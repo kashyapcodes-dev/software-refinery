@@ -1,4 +1,5 @@
 """#24 AC-8 and #26: what the skills, workers and README tell agents and Human."""
+import re
 from pathlib import Path
 
 import pytest
@@ -147,8 +148,6 @@ def test_26_review_bug_tasks_and_worktree_fit_sr_land():
 def test_26_ac9_close_approval_is_tied_to_the_pr_head():
     text = skill("close-milestone")
     has("skills/close-milestone/SKILL.md",
-        "merge-base --is-ancestor sr/<key> origin/sr/close-<milestone>",
-        "merge-base --is-ancestor main origin/sr/close-<milestone>",
         "newer than the last \"Awaiting Human\" note")
     assert "`APPROVED` → go to step 5" not in text
 
@@ -266,7 +265,7 @@ def test_36_ac6_one_evidence_type_bounds_the_claim():
 def test_36_ac7_no_code_experiment_needs_approval_not_a_milestone():
     has(PM, "no spec, no milestone", "`close-exp-<id>`", "block for approval")
     has(DESK, "No-code experiment")
-    has(CLOSE, "## Experiment PRs", "git push -u origin sr/close-exp-<id>", "gh pr create --base main",
+    has(CLOSE, "## Experiment PRs", "push sr/close-exp-<id>", "gh pr create --base main",
         "Awaiting Human: approve experiment <id>", "--match-head-commit <sha>",
         "anything but `experiments/<id>.md` → block")
 
@@ -316,3 +315,62 @@ def test_36_ac4_experiment_pr_branch_stays_linear():
 def test_36_ac4_no_method_fits_asks_for_merge_commits():
     has(CLOSE, "allow merge commits (PR <url>)", "holding an experiment commit, squash does not help",
         "None fits → block as in step 5")
+
+
+@pytest.mark.parametrize("path", TEXTS)
+def test_37_ac1_never_push_is_always_limited_to_main(path):
+    text = " ".join(read(path).lower().split())
+    for after in text.split("never push")[1:]:
+        limits = (" straight to `main`", " to `main`", " to main")
+        assert after.removeprefix("es").startswith(limits), (path, after[:40])
+    for phrase in ("never touches main or pushes", "it never pushes", "no other agent pushes",
+                   "(no push)", "only sr-release publishes"):
+        assert phrase not in text, (path, phrase)
+
+
+@pytest.mark.parametrize("path", TEXTS)
+def test_37_ac1_no_instruction_git_pushes_a_work_branch(path):
+    """Only the release tag and deletions of merged branches bypass the scan-gated `sr push`."""
+    for command in re.findall(r"`git (?:-C \S+ )?push\b([^`]*)`", read(path)):
+        allowed = (" origin --delete ", " origin <milestone>")  # empty: "never `git push`"
+        assert not command or command.startswith(allowed), (path, command)
+
+
+def test_37_ac1_the_publishing_rule_is_stated():
+    has(TRACKER, "Never push straight to `main`; every change reaches `main` through a PR",
+        "after a clean secret scan", "`sr push`, `sr land` and `sr sweep --publish`",
+        "Only `sr-release` or a human merges", "gate policy (#38")
+    has("README.md", "Never push straight to `main`", "after a clean secret scan",
+        "gate policy (#38", "also pushes work branches")
+    has(DESK, "publish with `sr push`")
+    assert "rebase on `origin/main` if the push is rejected" not in skill("refinery")
+    has("skills/implement-task/SKILL.md", "not published: <reason>")
+    has("workers/sr-coder/worker.md", "draft PR")
+    has("workers/sr-release/worker.md", "`sr push`")
+
+
+def test_37_ac4_close_reuses_the_milestone_draft_pr():
+    has(CLOSE, "push sr/close-<milestone> sr/<key>", "Create one only if none is open",
+        "gh pr ready <pr>", "A draft PR is not at the gate",
+        "merge-base --is-ancestor sr/<key> origin/sr/<key>",
+        "merge-base --is-ancestor main origin/sr/<key>", "(PR <url> @ <head sha>)",
+        "`origin/sr/<key>` is still the noted sha", "--match-head-commit <sha>",
+        "merge --ff-only sr/close-<milestone>", "Never merge a draft PR")
+
+
+def test_37_ac4_experiment_close_reuses_a_draft_opened_by_sweep():
+    has(CLOSE, "push sr/close-exp-<id>", "a draft already opened by a sweep",
+        "gh pr ready <pr>")
+
+
+def test_37_ac5_a_stack_closes_the_draft_pr():
+    has(CLOSE, "gh pr close <pr> --comment", "push HEAD <branch>")
+
+
+def test_37_ac10_status_sweeps_and_shows_stale_and_dirty():
+    has(DESK, f"{SR} sweep --publish", "`STALE`", "uncommitted files",
+        "config branch.<name>.srpublish false", "hold the milestone branch `sr/<key>`")
+
+
+def test_37_ac14_uncommitted_files_are_never_done():
+    has(TRACKER, "status --porcelain --untracked-files=all", "`BLOCKED: uncommitted files: <names>`")

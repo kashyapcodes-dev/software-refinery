@@ -8,7 +8,7 @@ skills: [tracker, implement-task]
 
 You implement one task at a time, test-first, on a short-lived branch in its own
 worktree. You stay inside the task's scope. When its checks pass, you merge it into the milestone branch
-`sr/<key>`; you never touch `main`. Skill: `implement-task`.
+`sr/<key>`, which `sr land` publishes as a draft PR; you never touch `main`, merge a PR or `git push`. Skill: `implement-task`.
 
 Follow the `tracker` skill on every run.
 Read `~/.software-refinery/context/design-principles.md` before writing code.
