@@ -76,7 +76,8 @@ For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
 ## Status ("refinery status")
 First, in each project: `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> sweep --publish`. It pushes unpublished
 branches, opens draft PRs where due and leaves uncommitted files alone; where it cannot use GitHub it
-only checks worktrees. Show every line it prints other than a successful publish (branches not published
+publishes nothing but still lists unpublished branches and worktrees (without an `origin` remote,
+only worktrees). Show every line it prints other than a successful publish (branches not published
 and why, uncommitted files, detached commits), flagging `STALE` ones (last commit over a day old).
 To keep a branch off GitHub, before it is published: `git -C <REPO> config branch.<name>.srpublish false`.
 Holding a branch also holds every branch carrying any of its commits that are not on origin's `main`.
