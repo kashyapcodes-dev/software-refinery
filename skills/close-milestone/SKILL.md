@@ -11,7 +11,7 @@ metadata:
 
 Build the close branch in a worktree; the main checkout only fast-forwards (except the recovery in
 step 5). QA and release files live in the spec's `.refinery/<key>/`. No `sr/<key>` → the milestone
-began on main: block "Awaiting Human: <key> began on main; finish it the old way".
+began on main: block "Awaiting Human: <key> began on main; finish it the old way". Experiment PRs are exempt: do only that section.
 Wherever this skill runs checks by hand, report them per `tracker`'s test-output rule.
 
 A rerun whose close PR is MERGED (`gh pr view sr/close-<milestone> --json state`) skips the sync and
@@ -77,7 +77,7 @@ that result. Run `git -C <REPO> fetch origin`, then
    (<main sha>), merged via PR #<pr>."`, verify with `gh issue view <n> --json state`. Then
    `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove close-<milestone>`, then the same
    for `<key>`; if it refuses, report why. Remote writes release
-   may do: its release and stack branches (and deleting them), the PRs, their base and merge, the tag,
+   may do: its release and stack branches and `sr/close-exp-<id>` (Experiment PRs) (and deleting them), the PRs, their base and merge, the tag,
    spec-issue comments/table/close. End `DONE`.
    Never add tasks under a closed <key> (they would target `main` unreviewed): later bugs get a new spec.
 

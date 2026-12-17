@@ -288,3 +288,11 @@ def test_36_ac11_status_lists_running_experiments():
     has(TRACKER, "`status: running` = open")
     has(DESK, "git -C <REPO> grep -E '^status:' <ref> -- experiments", "`sr/*`",
         "omit any concluded on some ref")
+
+
+def test_36_ac7_experiment_pr_path_agrees_with_push_and_main_rules():
+    has(TRACKER, "`close-exp-<id>`, `close-<milestone>`",
+        "An Experiment PR is Gate 3 too: only after Human's `APPROVED`",
+        "pushes `sr/close-exp-<id>` (and deletes it) and merges its PR, which changes only `experiments/<id>.md`")
+    has(DESK, "release branch (or an Experiment PR, `tracker`)")
+    has(CLOSE, "Experiment PRs are exempt", "`sr/close-exp-<id>` (Experiment PRs)")
