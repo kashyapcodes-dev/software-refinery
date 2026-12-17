@@ -56,6 +56,61 @@ class TestPush:
     def assert_finding(self, out, where):
         assert "github-pat" in out and where in out, out
 
+    ALLOW_ALL = '[[rules]]\nid = "none"\nregex = "zzzzzzzz"\n'
+
+    @pytest.mark.parametrize("var", ["GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"])
+    def test_ac11_config_from_the_environment_is_ignored(self, var):
+        (self.tmp / "allow.toml").write_text(self.ALLOW_ALL)
+        self.commit({"conf": f"token = {SECRET}\n"})
+        value = str(self.tmp / "allow.toml") if var == "GITLEAKS_CONFIG" else self.ALLOW_ALL
+        self.assert_finding(self.refused("work", env={var: value}), "conf")
+
+    @pytest.mark.parametrize("tracked", [False, True], ids=["untracked", "on-the-branch"])
+    def test_ac11_config_in_the_checkout_is_ignored(self, tracked):
+        self.commit({"conf": f"token = {SECRET}\n"})
+        (self.repo / ".gitleaks.toml").write_text(self.ALLOW_ALL)
+        if tracked:
+            self.commit({})
+        self.assert_finding(self.refused("work"), "conf")
+
+    @pytest.mark.parametrize("tracked", [False, True], ids=["untracked", "on-the-branch"])
+    def test_ac11_ignore_file_in_the_checkout_is_ignored(self, tracked):
+        self.commit({"conf": f"token = {SECRET}\n"})
+        sha = self.git("rev-parse", "HEAD")
+        (self.repo / ".gitleaksignore").write_text(
+            f"conf:github-pat:1\n{sha}:conf:github-pat:1\n")
+        if tracked:
+            self.commit({})
+        self.assert_finding(self.refused("work"), "conf")
+
+    @pytest.mark.parametrize("entry", ["conf:github-pat:2", "{sha}:conf:github-pat:2"],
+                             ids=["any-commit", "one-commit"])
+    def test_ac11_ignore_file_on_origin_main_accepts_a_false_positive(self, entry):
+        self.commit({"conf": f"a\ntoken = {SECRET}\n"})
+        sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        self.commit({".gitleaksignore": f"# known\n{entry.format(sha=sha)}\n"})
+        self.git("push", "-q", "origin", "main")
+        r = self.sr("work")
+        assert r.returncode == 0, r.stderr
+
+    @pytest.mark.parametrize("key, value", [
+        ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.diff", "always"),
+        ("log.showSignature", "true"), ("core.attributesFile", "{tmp}/attributes")])
+    def test_ac11_git_config_does_not_hide_a_secret(self, key, value):
+        (self.tmp / "attributes").write_text("* -diff\n")
+        self.git("config", key, value.format(tmp=self.tmp))
+        self.commit({"conf": f"token = {SECRET}\n"})
+        self.assert_finding(self.refused("work"), "conf")
+
+    def test_ac11_graft_file_does_not_hide_a_commit(self):
+        self.commit({"conf": f"{SECRET}\n"})
+        secret = self.git("rev-parse", "HEAD")
+        self.commit({"conf": "x\n"})
+        grafts = self.tmp / "grafts"
+        grafts.write_text(f"{self.git('rev-parse', 'HEAD')} {self.git('rev-parse', 'main')}\n")
+        assert secret[:12] in self.refused("work", env={"GIT_GRAFT_FILE": str(grafts)})
+
     def test_clean_branch_is_published(self):
         self.commit({"a": "a\n"})
         r = self.sr("work")

@@ -31,7 +31,9 @@ failure there prints `not published: <reason>`, the landing stands, and a rerun 
 only branch push here. It only fast-forwards, and refuses main, origin's default
 branch and held work (`git config branch.<name>.srpublish false`). Every commit not
 on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
-nothing. A `.gitleaksignore` in the main checkout lists false positives.
+nothing. Scan settings are sr's own: `GITLEAKS_*`, `.gitleaks.toml` and any
+`.gitleaksignore` in the environment, checkout or pushed branch have no effect. False
+positives go in `.gitleaksignore` on origin's main.
 `sweep` prints one line per local branch with work that neither main nor an open or
 merged PR holds, per worktree with uncommitted files, and per detached worktree with
 commits on no branch or remote; work over a day old is marked STALE. With `--publish`
@@ -685,44 +687,113 @@ def held_branches():
             if value == "false"}
 
 
-def gitleaks(main, *args, text=None):
-    """Run a gitleaks scan from the main checkout and return its findings.
+def git_bytes(*args, env=None):
+    """Like `git` in the current directory, for output that need not be UTF-8."""
+    r = subprocess.run(["git", *args], capture_output=True, env=env)
+    if r.returncode:
+        raise Refused(r.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
+    return r.stdout
 
-    Refused unless the scan certainly completed. Its own output is never passed
-    on: it can quote the secret.
+
+def outgoing_content(revisions):
+    """What the commits in `revisions` add: (commit, path, first line, bytes) blocks.
+
+    One block per added hunk, and one per commit message, whose path is None. The
+    options are spelled out so that no git config or attribute can leave a change out.
     """
-    r = subprocess.run(
-        ["gitleaks", *args, "--redact", "--ignore-gitleaks-allow", "--no-banner",
-         "--no-color", "--report-format", "json", "--report-path", "-"],
-        cwd=main, input=text, capture_output=True,
-        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    log = git_bytes(
+        "-c", "core.quotePath=false", "log", "--format=commit %H", "--root",
+        "--diff-merges=separate", "--patch", "--unified=0", "--text", "--no-textconv",
+        "--no-ext-diff", "--no-color", "--no-show-signature", "--submodule=short",
+        "--find-renames=100%", "--src-prefix=a/", "--dst-prefix=b/", revisions, "--")
+    blocks, commit, path, hunk, header = [], None, None, None, False
+    for line in log.split(b"\n"):
+        if hunk is not None and line.startswith((b"+", b"-", b"\\")):
+            if line.startswith(b"+"):
+                hunk.append(line[1:])
+            continue
+        hunk = None
+        if line.startswith(b"commit "):
+            commit, header = line.split()[1].decode(), False
+            blocks.append((commit, None, 1, [git_bytes("cat-file", "commit", commit)]))
+        elif line.startswith(b"diff --git "):
+            header = True
+        elif header and line.startswith(b"+++ "):
+            name = line[4:].rstrip(b"\t").strip(b'"')
+            path = name.decode(errors="replace").removeprefix("b/")
+        elif line.startswith(b"@@ "):
+            header, hunk = False, []
+            blocks.append((commit, path, int(re.match(rb"@@ \S+ \+(\d+)", line)[1]), hunk))
+    return [(c, p, n, b"\n".join(lines) + b"\n") for c, p, n, lines in blocks if lines]
+
+
+def gitleaks(files):
+    """Scan `files`, a {relative path: bytes} mapping; return (rule, path, line) findings.
+
+    They are scanned as the staged changes of a throwaway repository, so that no
+    config, ignore list or attribute of the user, the environment or a checkout
+    applies. Refused unless the scan certainly completed. gitleaks' own output is
+    never passed on: it can quote the secret.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITLEAKS_"))}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    with tempfile.TemporaryDirectory() as tmp:
+        tree, config = Path(tmp, "tree"), Path(tmp, "gitleaks.toml")
+        config.write_text("[extend]\nuseDefault = true\n")
+        git_bytes("init", "-q", "--template=", str(tree), env=env)
+        attributes = tree / ".git" / "info" / "attributes"
+        attributes.parent.mkdir(exist_ok=True)
+        attributes.write_text("* diff -text -eol -ident -filter -working-tree-encoding\n")
+        for name, data in files.items():
+            (tree / name).parent.mkdir(exist_ok=True)
+            (tree / name).write_bytes(data)
+        git_bytes("-C", str(tree), "add", "-A", "-f", env=env)
+        r = subprocess.run(
+            ["gitleaks", "git", "--pre-commit", "--staged", "--config", str(config),
+             "--gitleaks-ignore-path", tmp, "--redact", "--ignore-gitleaks-allow",
+             "--no-banner", "--no-color", "--report-format", "json", "--report-path", "-",
+             str(tree)], cwd=tmp, capture_output=True, env=env)
     try:
-        found = [(f["RuleID"], f["File"], f["Commit"]) for f in json.loads(r.stdout)]
+        found = [(f["RuleID"], f["File"], f["StartLine"]) for f in json.loads(r.stdout)]
     except (ValueError, TypeError, KeyError):
         found = None
-    # A failed `git log` still exits 0 with an empty report; only the log shows it.
+    # A failed `git diff` still exits 0 with an empty report; only the log shows it.
     if found is None or not found and (r.returncode or re.search(rb"\b(ERR|FTL)\b", r.stderr)):
         raise Refused(f"the secret scan failed (gitleaks exit {r.returncode}); nothing pushed")
     return found
 
 
-def scan(revisions):
-    """Refused if the files or message of any commit in `revisions` hold a secret."""
-    main = registered()[0]["worktree"]
-    commits = git(".", "--no-replace-objects", "rev-list", revisions).split()
-    if not commits:
+def false_positives(base):
+    """Fingerprints in `.gitleaksignore` on `base`, origin's main; no branch can add one."""
+    if not base:
+        return set()
+    try:
+        text = git_bytes("cat-file", "blob", f"{base}:.gitleaksignore")
+    except Refused:
+        return set()
+    return {line.strip() for line in text.decode(errors="replace").splitlines()}
+
+
+def scan(revisions, base):
+    """Refused if the files or message of any commit in `revisions` hold a secret.
+
+    A finding in a file is a false positive if `.gitleaksignore` on `base` lists it as
+    `[<commit>:]<path>:<rule>:<line>`.
+    """
+    blocks = outgoing_content(revisions)
+    if not blocks:
         return
-    # Spelled out so that no git config or attribute can leave a change out of the diff.
-    log = ("--diff-merges=separate --root --text --no-textconv --no-ext-diff --no-color "
-           + revisions)
-    found = gitleaks(main, "git", f"--log-opts={log}", main)
-    for commit in commits:
-        raw = git(".", "--no-replace-objects", "cat-file", "commit", commit).encode()
-        found += [(rule, "commit message", commit)
-                  for rule, _, _ in gitleaks(main, "stdin", text=raw)]
-    if found:
-        lines = sorted({f"  {rule} in {file} at {commit[:12]}" for rule, file, commit in found})
-        raise Refused("\n".join(["secrets found; nothing pushed", *lines]))
+    files = {f"{i}/{os.path.basename(path) if path else '_'}": data
+             for i, (_, path, _, data) in enumerate(blocks)}
+    ignored, lines = false_positives(base), set()
+    for rule, name, line in gitleaks(files):
+        commit, path, first, _ = blocks[int(name.split("/")[0])]
+        entry = f"{path}:{rule}:{first + line - 1}"
+        if path and (entry in ignored or f"{commit}:{entry}" in ignored):
+            continue
+        lines.add(f"  {rule} in {path or 'commit message'} at {commit[:12]}")
+    if lines:
+        raise Refused("\n".join(["secrets found; nothing pushed", *sorted(lines)]))
 
 
 def publish(src, branch=None):
@@ -731,6 +802,9 @@ def publish(src, branch=None):
     `branch` defaults to the name of a `src` branch. Changes nothing but that
     remote branch, and raises Refused instead of publishing anything unsafe.
     """
+    # Grafts, shallow files and replace refs could hide from the scan what is pushed.
+    os.environ.update(GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull)
+    os.environ.pop("GIT_SHALLOW_FILE", None)
     local = f"refs/heads/{src}"
     is_branch = branch_sha(".", local) is not None
     if not branch:
@@ -766,7 +840,7 @@ def publish(src, branch=None):
     for name in sorted(held):
         if branch_sha(".", f"refs/heads/{name}") in outgoing:
             raise Refused(f"{branch} contains the held branch {name}")
-    scan(revisions)
+    scan(revisions, base)
     try:
         git(".", "push", "-q", "--no-follow-tags", "--recurse-submodules=no", "origin",
             f"{sha}:refs/heads/{branch}")
