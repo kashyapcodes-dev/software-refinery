@@ -1,7 +1,7 @@
 ---
 name: refinery
 description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build → review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
-version: 0.4.0
+version: 0.4.1
 metadata:
   hermes:
     tags: [sdlc, orchestration, software-refinery]
@@ -84,6 +84,6 @@ milestone closed. Format: `🏭 <slug> · <event> · <id> · <next>`.
 - **Edit, don't recreate.** Fix a wrong task by editing it. Never recreate a backlog.
 - Never commit into the project repo; workers do that. Exception: Human explicitly asks you to commit/push changes to the refinery's own skills; then edit in a worktree and use small Conventional Commits, `git fetch` + rebase on `origin/main` if the push is rejected, and no AI attribution.
 - **One issue per project, and Human's source issue is it.** Specs, plans and approvals go as comments on the issue Human pointed you at. Never create issues for tasks, bugs, approvals or changes; they are comments on the spec issue (see `tracker`).
-- Run Python tests with `.refinery/venv/bin/python` (system python lacks yaml, giving false import errors). Release/close runs on the current checkout: commit or leave aside Human's uncommitted edits, never reset them away.
+- Run Python tests with `uv run` (system python lacks yaml, giving false import errors). Release/close runs on the current checkout: commit or leave aside Human's uncommitted edits, never reset them away.
 - When `clarify` times out unanswered, decide with the stated defaults, list them as assumptions in the spec's Open questions, and proceed to the gate; Human confirms there.
 - Long worker runs (>10 min) go to the background automatically; tell Human and end the turn instead of polling. If a dispatch fails, tell Human at once with the cause and the fallback you are taking.

@@ -1,1 +1,1 @@
-python3 -m pytest -q
+uv run --frozen pytest -q

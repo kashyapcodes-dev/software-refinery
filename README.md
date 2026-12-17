@@ -61,7 +61,7 @@ LANGFUSE_SECRET_KEY=sk-lf-...
 
 Requirement: PyYAML for the workers' `python3` (the rubric is YAML). `install.sh` checks for it but never installs it. Homebrew Python is externally managed; one option: `python3 -m pip install --user --break-system-packages pyyaml`.
 
-Tests (local Langfuse stand-in; also need git and bash): `python3 -m venv .venv && .venv/bin/pip install -r requirements-test.txt && .venv/bin/pytest`.
+Tests (local Langfuse stand-in; also need git and bash): `uv run --frozen pytest -q`. [uv](https://docs.astral.sh/uv/) is needed for development (tests) only, not to use the refinery.
 
 Rubric versioning: each distinct parsed content of `scorers/refinery-verifier/rubric.yaml` (comments and layout don't count) is a version of the Langfuse prompt `refinery-verifier-rubric` (label `sha-<hash>`), created on first `score` after an edit. Every score run links to it, so Prompts → `refinery-verifier-rubric` → Metrics shows scores per rubric version. Each check is also its own categorical score (`refinery_verification_rubric.<axis>.<check>` = pass/fail/na) for fail-rate charts.
 
