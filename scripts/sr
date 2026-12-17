@@ -8,6 +8,7 @@
     sr task note  <id> <worker> <text>     add a note
     sr check <id>                          run the task's checks in its worktree
     sr land  <id> [--wait SECONDS=300]     squash, check, advance the target; no push
+    sr push  <src> [<branch>]              secret-scan, then publish to origin
 
 `-C REPO` (before the group) runs as if started in REPO. A task id is `<key>-T<n>`
 or `<key>-B<n>`; its spec issue is named by `.refinery/<key>/spec.md`. Only text
@@ -21,6 +22,11 @@ out; a worktree that does is fast-forwarded and must be clean.
 Checks are the task's `done_when` commands plus the lines of `.sr-checks` on main
 and on the target, and any the task branch adds. Untracked files the checks create are moved to
 `<git common dir>/sr-leftovers/`.
+`push` publishes a local branch, or a commit under <branch>, to `origin`; it is the
+only branch push here. It only fast-forwards, and refuses main, origin's default
+branch and held work (`git config branch.<name>.srpublish false`). Every commit not
+on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
+nothing. A `.gitleaksignore` in the main checkout lists false positives.
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
 Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
 """
@@ -592,6 +598,107 @@ def land(id, wait):
         print(f"landed {commit}")
 
 
+def held_branches():
+    """Branches the owner marked never to be published (`branch.<name>.srpublish false`)."""
+    r = subprocess.run(["git", "config", "-z", "--type=bool", "--get-regexp",
+                        r"^branch\..*\.srpublish$"], capture_output=True, text=True)
+    if r.returncode not in (0, 1):  # 1: no such key
+        raise Refused(r.stderr.strip() or "cannot read branch.<name>.srpublish")
+    entries = (entry.partition("\n") for entry in r.stdout.split("\0") if entry)
+    return {key[len("branch."):-len(".srpublish")] for key, _, value in entries
+            if value == "false"}
+
+
+def gitleaks(main, *args, text=None):
+    """Run a gitleaks scan from the main checkout and return its findings.
+
+    Refused unless the scan certainly completed. Its own output is never passed
+    on: it can quote the secret.
+    """
+    r = subprocess.run(
+        ["gitleaks", *args, "--redact", "--ignore-gitleaks-allow", "--no-banner",
+         "--no-color", "--report-format", "json", "--report-path", "-"],
+        cwd=main, input=text, capture_output=True,
+        env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"})
+    try:
+        found = [(f["RuleID"], f["File"], f["Commit"]) for f in json.loads(r.stdout)]
+    except (ValueError, TypeError, KeyError):
+        found = None
+    # A failed `git log` still exits 0 with an empty report; only the log shows it.
+    if found is None or not found and (r.returncode or re.search(rb"\b(ERR|FTL)\b", r.stderr)):
+        raise Refused(f"the secret scan failed (gitleaks exit {r.returncode}); nothing pushed")
+    return found
+
+
+def scan(revisions):
+    """Refused if the files or message of any commit in `revisions` hold a secret."""
+    main = git(".", "worktree", "list", "--porcelain", "-z").split("\0")[0].partition(" ")[2]
+    commits = git(".", "--no-replace-objects", "rev-list", revisions).split()
+    if not commits:
+        return
+    # Spelled out so that no git config or attribute can leave a change out of the diff.
+    log = ("--diff-merges=separate --root --text --no-textconv --no-ext-diff --no-color "
+           + revisions)
+    found = gitleaks(main, "git", f"--log-opts={log}", main)
+    for commit in commits:
+        raw = git(".", "--no-replace-objects", "cat-file", "commit", commit).encode()
+        found += [(rule, "commit message", commit)
+                  for rule, _, _ in gitleaks(main, "stdin", text=raw)]
+    if found:
+        lines = sorted({f"  {rule} in {file} at {commit[:12]}" for rule, file, commit in found})
+        raise Refused("\n".join(["secrets found; nothing pushed", *lines]))
+
+
+def publish(src, branch=None):
+    """Push local branch or commit `src` to origin as `branch`; return (sha, branch).
+
+    `branch` defaults to the name of a `src` branch. Changes nothing but that
+    remote branch, and raises Refused instead of publishing anything unsafe.
+    """
+    local = f"refs/heads/{src}"
+    is_branch = branch_sha(".", local) is not None
+    if not branch:
+        if not is_branch:
+            raise Refused(f"{src} is not a local branch; name the branch to publish it as")
+        branch = src
+    sha = git(".", "rev-parse", "--verify", "--end-of-options",
+              f"{local if is_branch else src}^{{commit}}")
+    try:
+        git(".", "check-ref-format", f"refs/heads/{branch}")
+    except Refused:
+        raise Refused(f"invalid branch name: {branch!r}")
+    if branch == "HEAD" or branch.startswith(("-", "refs/")):
+        raise Refused(f"invalid branch name: {branch!r}")
+    heads = {}
+    for line in git(".", "ls-remote", "--symref", "origin", "HEAD", MAIN).splitlines():
+        value, _, name = line.partition("\t")
+        heads["default" if value.startswith("ref: ") else name] = value.removeprefix("ref: ")
+    if f"refs/heads/{branch}" in (MAIN, heads.get("default")):
+        raise Refused(f"{branch} changes only through a pull request")
+    held = held_branches()
+    for name in (branch, src):
+        if name in held:
+            raise Refused(f"{name} is held (branch.{name}.srpublish is false)")
+    if not shutil.which("gitleaks"):
+        raise Refused("gitleaks is not installed, so nothing was pushed; run: brew install gitleaks")
+    base = heads.get(MAIN)
+    if base:
+        git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
+            "origin", MAIN)
+    revisions = f"{base}..{sha}" if base else sha  # no remote main: scan all of it
+    outgoing = set(git(".", "--no-replace-objects", "rev-list", revisions).split())
+    for name in sorted(held):
+        if branch_sha(".", f"refs/heads/{name}") in outgoing:
+            raise Refused(f"{branch} contains the held branch {name}")
+    scan(revisions)
+    try:
+        git(".", "push", "-q", "--no-follow-tags", "--recurse-submodules=no", "origin",
+            f"{sha}:refs/heads/{branch}")
+    except Refused as e:
+        raise Refused(f"the push of {branch} failed:\n{e}")
+    return sha, branch
+
+
 def task_id(value):
     """argparse type: `<key>-T<n>` or `<key>-B<n>`."""
     if not TASK_ID.fullmatch(value):
@@ -624,6 +731,9 @@ def main():
     command = groups.add_parser("land")
     command.add_argument("id", type=task_id)
     command.add_argument("--wait", type=int, default=300, metavar="SECONDS")
+    command = groups.add_parser("push")
+    command.add_argument("src")
+    command.add_argument("branch", nargs="?")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
     for action in ("create", "remove"):
         command = actions.add_parser(action)
@@ -649,6 +759,8 @@ def main():
             check(args.id)
         elif args.group == "land":
             land(args.id, args.wait)
+        elif args.group == "push":
+            print("published {} as {}".format(*publish(args.src, args.branch)))
         elif args.action == "create":
             print(create(args.id, args.start))
         else:
