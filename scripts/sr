@@ -52,8 +52,12 @@ class Refused(Exception):
 
 
 def git(repo, *args):
-    """Run git in `repo` and return its stdout; raise Refused if git fails."""
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    """Run git in `repo` and return its stdout; raise Refused if git fails.
+
+    Bytes that are not UTF-8 (commit messages, names) come back as U+FFFD.
+    """
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode:
         raise Refused(r.stderr.strip() or f"git {args[0]} failed: {r.stdout.strip()}")
     return r.stdout.rstrip("\n")
@@ -607,7 +611,8 @@ def draft_pr(repo, branch, key, base=MAIN, states="all"):
     reason = pr_not_due(branch, key, states)
     if reason:
         return reason
-    subjects = git(".", "log", "--reverse", "--format=%s", f"{base}..refs/heads/{branch}")
+    subjects = git(".", "log", "--reverse", "--encoding=UTF-8", "--format=%s",
+                   f"{base}..refs/heads/{branch}")
     if not key:
         body = f"Unpublished work on `{branch}`"
     elif key.isdigit():
@@ -636,7 +641,7 @@ def publish_milestone(task, ref, commit):
                payload={"body": f"Landed on `{branch}` as {commit}. The branch is kept."})
             gh("api", "-X", "PATCH", f"repos/{repo}/pulls/{pr['number']}",
                payload={"state": "closed"})
-    except (Refused, OSError) as e:
+    except Exception as e:  # nothing here may undo or hide the landing
         print(f"not published: {e}")
 
 
@@ -680,7 +685,8 @@ def land(id, wait):
 def held_branches():
     """Branches the owner marked never to be published (`branch.<name>.srpublish false`)."""
     r = subprocess.run(["git", "config", "-z", "--type=bool", "--get-regexp",
-                        r"^branch\..*\.srpublish$"], capture_output=True, text=True)
+                        r"^branch\..*\.srpublish$"], capture_output=True,
+                       encoding="utf-8", errors="replace")
     if r.returncode not in (0, 1):  # 1: no such key
         raise Refused(r.stderr.strip() or "cannot read branch.<name>.srpublish")
     entries = (entry.partition("\n") for entry in r.stdout.split("\0") if entry)
@@ -706,6 +712,7 @@ def outgoing_content(revisions):
         "-c", "core.quotePath=false", "log", "--format=commit %H", "--root",
         "--diff-merges=separate", "--patch", "--unified=0", "--text", "--no-textconv",
         "--no-ext-diff", "--no-color", "--no-show-signature", "--submodule=short",
+        "--encoding=UTF-8",
         "--find-renames=100%", "--src-prefix=a/", "--dst-prefix=b/", revisions, "--")
     blocks, commit, path, hunk, header = [], None, None, None, False
     for line in log.split(b"\n"):
@@ -725,6 +732,9 @@ def outgoing_content(revisions):
         elif line.startswith(b"@@ "):
             header, hunk = False, []
             blocks.append((commit, path, int(re.match(rb"@@ \S+ \+(\d+)", line)[1]), hunk))
+    expected = git_bytes("rev-list", revisions, "--").decode().split()
+    if set(expected) != {c for c, *_ in blocks}:  # an unread commit must not pass as clean
+        raise Refused("the secret scan could not read every outgoing commit; nothing pushed")
     return [(c, p, n, b"\n".join(lines) + b"\n") for c, p, n, lines in blocks if lines]
 
 
@@ -1009,7 +1019,7 @@ def sweep(act):
             continue
         try:
             line = sweep_branch(repo, short(ref), sha, base, act)
-        except (Refused, OSError) as e:
+        except Exception as e:  # whatever it is, the other branches still get their turn
             line = f"{short(ref)} [{age(sha)}]: not published: {e}"
         if line:
             quiet = False
@@ -1017,7 +1027,7 @@ def sweep(act):
     for entry in registered():
         try:
             lines = sweep_worktree(entry)
-        except (Refused, OSError) as e:
+        except Exception as e:
             lines = [f"worktree {entry['worktree']}: cannot be checked: {e}"]
         for line in lines:
             quiet = False
