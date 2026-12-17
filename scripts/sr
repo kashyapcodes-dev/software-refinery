@@ -29,7 +29,8 @@ release is open; an open PR of the landed task branch is closed with a comment. 
 failure there prints `not published: <reason>`, the landing stands, and a rerun retries.
 `push` publishes a local branch, or a commit under <branch>, to `origin`; it makes the
 only branch push here. It only fast-forwards, and refuses main, origin's default
-branch and held work (`git config branch.<name>.srpublish false`). Every commit not
+branch and held work: a branch with `git config branch.<name>.srpublish false`, and
+any branch carrying one of its commits that is not on origin's main. Every commit not
 on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
 nothing. Scan settings are sr's own: `GITLEAKS_*`, `.gitleaks.toml` and any
 `.gitleaksignore` in the environment, checkout or pushed branch have no effect. False
@@ -844,8 +845,12 @@ def publish(src, branch=None):
     revisions = f"{base}..{sha}" if base else sha  # no remote main: scan all of it
     outgoing = set(git(".", "--no-replace-objects", "rev-list", revisions).split())
     for name in sorted(held):
-        if branch_sha(".", f"refs/heads/{name}") in outgoing:
-            raise Refused(f"{branch} contains the held branch {name}")
+        ref = f"refs/heads/{name}"
+        if branch_sha(".", ref) is None:
+            continue
+        theirs = f"{base}..{ref}" if base else ref  # what the held branch alone holds
+        if outgoing & set(git(".", "--no-replace-objects", "rev-list", theirs).split()):
+            raise Refused(f"{branch} contains commits of the held branch {name}")
     scan(revisions, base)
     try:
         git(".", "push", "-q", "--no-follow-tags", "--recurse-submodules=no", "origin",

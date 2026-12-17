@@ -79,8 +79,9 @@ branches, opens draft PRs where due and leaves uncommitted files alone; where it
 only checks worktrees. Show every line it prints other than a successful publish (branches not published
 and why, uncommitted files, detached commits), flagging `STALE` ones (last commit over a day old).
 To keep a branch off GitHub, before it is published: `git -C <REPO> config branch.<name>.srpublish false`.
-A held task branch `sr/<id>` is still published once it lands, so hold the milestone branch `sr/<key>`
-(its landings and close are then not pushed). The sweep takes every local branch but `main`,
+Holding a branch also holds every branch carrying any of its commits that are not on origin's `main`.
+A held task branch `sr/<id>` is still published once it lands (landing makes a new commit), so hold the
+milestone branch `sr/<key>` (its landings and close are then not pushed). The sweep takes every local branch but `main`,
 private notes included: the scan finds only secrets.
 
 Then read each project's tracker. One line per project:
