@@ -471,7 +471,7 @@ class TestLandPublishes(LandCase):
         assert self.published() == self.target() and "not published" not in r.stdout, r
         (first,) = self.prs()
         assert first == {"number": 500, "state": "open", "head": "sr/24", "base": "main",
-                         "draft": True, "title": "feat: t1", "body": "Refs #24"}
+                         "draft": True, "title": "feat: t1", "body": "Refs #24\n\nApproval: required (draft, not reviewed or QA'd yet)"}
         self.land("24-T2")
         assert self.published() == self.target() and self.prs() == [first]
         assert self.git(self.origin, "log", "--format=%s", "main..sr/24") == "feat: t2\nfeat: t1"

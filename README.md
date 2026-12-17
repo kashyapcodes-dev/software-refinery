@@ -12,9 +12,9 @@ Clone anywhere; `install.sh` links the repo at `~/.software-refinery`, so re-run
 
 The checkout is live: keep it on `main`; do branch work in a git worktree. Updating it changes the skills for every repo at once, so update the install only after in-flight milestones finish.
 
-Flow: each task merges into the milestone branch `sr/<key>` once its checks pass; one review, then QA, cover that branch; `main` changes only at Gate 3.
+Flow: each task merges into the milestone branch `sr/<key>` once its checks pass; one review, then QA, cover that branch; `main` changes only at release (Gate 3).
 
-Publishing: Never push straight to `main`; every change reaches `main` through a PR. Work branches may be pushed after a clean secret scan (`sr push`, `sr land`, `sr sweep --publish`), so each milestone shows as a draft PR from its first task. Only `sr-release` or a human merges, and whether a merge needs human approval is set by the gate policy (#38). "refinery status" sweeps every unpublished branch to a draft PR; to hold one back, see the refinery skill's Status section first.
+Publishing: Never push straight to `main`; every change reaches `main` through a PR. Work branches may be pushed after a clean secret scan (`sr push`, `sr land`, `sr sweep --publish`), so each milestone shows as a draft PR from its first task. Only `sr-release` or a human merges, and whether a merge needs human approval is decided by `close-milestone`, "Approval". "refinery status" sweeps every unpublished branch to a draft PR; to hold one back, see the refinery skill's Status section first.
 
 | Worker | Runtime | Skill |
 |---|---|---|
@@ -44,7 +44,7 @@ Bash(python3 /Users/<you>/.software-refinery/scripts/sr:*)
 - Risk: the rule lets workers publish to `origin` (never `main`), and allows whatever the owner's `done_when`, `.sr-checks` and branch tests execute, in any `-C` repo.
 - `.sr-checks`: tracked file on main, one check command per line (`#` comments). A task branch can add lines, not remove them. Without it (and none added by the branch), `check` and `land` refuse.
 
-Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.
+Gates: 1 approve spec · 2 approve plan · 3 approve milestone close (only when `close-milestone`, "Approval" requires it). Projects live in `~/refinery/<slug>`.
 Scorer secrets (Langfuse) live in the gitignored dotenv file at the repo root, shared by all skills.
 
 ### refinery-verifier + Langfuse

@@ -49,8 +49,9 @@ Versioned definition of my software refinery: workers, skills, scorers, context.
 | D17 | Rubrics are YAML; the scorer depends on PyYAML (`yaml.safe_load` only). Rubric sha = sha256 of the canonical JSON of the parsed content, so comments and layout don't make a new version. |
 | D18 | One scorer script; `--scorer` picks the rubric, prompt and score names from a table in the script. |
 | D19 | `sr-architect` designs twice: two fresh-context drafts under different constraints, then comparison and synthesis. A stdlib structure check gates plan approval. |
-| D20 | One review per milestone. Tasks merge into `sr/<key>` on green checks; review and QA cover that branch; `main` changes only at Gate 3. |
+| D20 | One review per milestone. Tasks merge into `sr/<key>` on green checks; review and QA cover that branch; `main` changes only at release, Gate 3 (see D22). |
 | D21 | uv for development only: `pyproject.toml` + `uv.lock` run the tests. Using the refinery needs no uv. |
+| D22 | Conditional Gate 3: a reviewed and QA'd milestone that is safe to undo merges without Human. The rule is stated once, in `close-milestone`, "Approval"; `sr-release` judges it. |
 
 ---
 

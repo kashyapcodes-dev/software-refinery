@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.6.0
+version: 0.7.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -111,11 +111,11 @@ key or slug. Opt-in: none for a bug fix or feature that claims no improvement. T
   local state (git-excluded), lives only in REPO, never committed.
 - **Trunk-based:** `main` <- milestone branch `sr/<key>` <- short-lived task branch `sr/<id>`.
   `sr-coder` merges each task into `sr/<key>` as one squash commit once its checks pass; one review
-  covers the whole milestone; `main` changes only at Gate 3.
+  covers the whole milestone; `main` changes only at release (Gate 3).
   **Publishing.** Never push straight to `main`; every change reaches `main` through a PR. Work
   branches may be pushed after a clean secret scan, only by `sr push`, `sr land` and `sr sweep --publish`;
-  never `git push` a branch. Only `sr-release` or a human merges, and whether a merge needs human approval
-  is set by the gate policy (#38; today it does). Never deploy. The other remote writes: comments and edits
+  never `git push` a branch. Only `sr-release` or a human merges, and whether a merge needs Human's approval
+  is decided only by `close-milestone`, "Approval". Never deploy. The other remote writes: comments and edits
   to the Tasks comment, spec body and labels on the spec issue, the draft PRs `sr` opens or closes, and
   `sr-release`'s PR commands, tag and merged-branch deletes (`close-milestone`).
   An Experiment PR is Gate 3 too: only after Human's `APPROVED`. For it `sr-release` pushes `sr/close-exp-<id>` (and deletes it) and merges its PR, which changes only `experiments/<id>.md`.
