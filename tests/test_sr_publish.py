@@ -1,9 +1,10 @@
-"""#37 AC-11..13: `scripts/sr push` against a local bare `origin` with the real gitleaks."""
-import os, shutil, subprocess, sys
+"""#37 AC-2/3/11..13: `scripts/sr push|land` publishing to a local bare `origin` with the real
+gitleaks and a fake `gh`."""
+import json, os, shutil, subprocess, sys
 
 import pytest
 
-from test_sr_land import GIT_ENV
+from test_sr_land import GIT_ENV, LandCase, block
 from test_sr_task import SR
 
 # Built at run time: a literal would trip the pre-commit hook and the scan itself.
@@ -187,3 +188,106 @@ class TestPush:
         before = local()
         assert self.sr("work").returncode == 0
         assert local() == before and tree.is_dir()
+
+
+class TestLandPublishes(LandCase):
+    def land(self, id="24-T1", files=None):
+        start = "sr/24" if self.git(self.repo, "branch", "--list", "sr/24") else "main"
+        self.worktree(id, files, start)
+        return self.again(id)
+
+    def again(self, id="24-T1"):
+        before = self.git(self.origin, "rev-parse", "main")
+        r = self.sr("land", id)
+        assert r.returncode == 0 and f"landed " in r.stdout, r
+        assert self.git(self.origin, "rev-parse", "main") == before
+        return r
+
+    def published(self):
+        """Tip of the milestone branch on origin, or "" if it is not there."""
+        return self.git(self.origin, "for-each-ref", "--format=%(objectname)", "refs/heads/sr/24")
+
+    def data(self):
+        return json.loads(self.db.read_text())
+
+    def prs(self):
+        return self.data().get("prs", [])
+
+    def seed(self, **more):
+        self.db.write_text(json.dumps({**self.data(), **more}))
+
+    def pr(self, head, state="open", **more):
+        return {"number": 500, "head": head, "state": state, **more}
+
+    def test_ac2_ac3_two_landings_one_draft_pr_with_two_commits(self):
+        self.tasks(block(1), block(2))
+        r = self.land("24-T1")
+        assert self.published() == self.target() and "not published" not in r.stdout, r
+        (first,) = self.prs()
+        assert first == {"number": 500, "state": "open", "head": "sr/24", "base": "main",
+                         "draft": True, "title": "feat: t1", "body": "Refs #24"}
+        self.land("24-T2")
+        assert self.published() == self.target() and self.prs() == [first]
+        assert self.git(self.origin, "log", "--format=%s", "main..sr/24") == "feat: t2\nfeat: t1"
+
+    def test_ac11_secret_lands_but_is_not_published(self):
+        r = self.land(files={"conf": f"token = {SECRET}\n"})
+        assert "not published: secrets found" in r.stdout, r
+        assert SECRET not in r.stdout + r.stderr
+        assert self.git(self.repo, "show", "sr/24:conf") and not self.published()
+        assert not self.prs()
+
+    def test_ac2_gh_failure_is_reported_and_a_rerun_retries(self):
+        self.seed(pr_error=True)
+        r = self.land()
+        assert "not published: gh pr failed" in r.stdout, r
+        assert "state: done" in self.data()["comments"][0]["body"] and not self.prs()
+        self.seed(pr_error=False)
+        self.again()
+        assert [p["head"] for p in self.prs()] == ["sr/24"]
+
+    def test_ac2_rejected_push_still_lands(self):
+        self.git(self.repo, "switch", "-qc", "other")
+        self.commit(self.repo, {"theirs": "t\n"})
+        self.git(self.repo, "push", "-q", "origin", "other:sr/24")
+        self.git(self.repo, "switch", "-q", "main")
+        theirs = self.published()
+        r = self.land()
+        assert "not published:" in r.stdout and "rejected" in r.stdout, r
+        assert self.published() == theirs and not self.prs()
+
+    @pytest.mark.parametrize("seeded", [("sr/24", "closed"), ("sr/24", "open"),
+                                        ("sr/close-24-m1-1-core", "open")],
+                             ids=["closed-pr", "open-pr", "open-stack"])
+    def test_ac3_no_second_pr(self, seeded):
+        self.seed(prs=[self.pr(*seeded)])
+        self.land()
+        assert self.published() == self.target() and self.prs() == [self.pr(*seeded)]
+
+    @pytest.mark.parametrize("other", [{"head": "sr/24", "fork": True},
+                                       {"head": "sr/close-240-m1-1-core"},
+                                       {"head": "sr/close-24-m1-1-core", "state": "closed"}],
+                             ids=["fork", "other-key", "closed-stack"])
+    def test_ac2_unrelated_pr_does_not_stop_the_draft(self, other):
+        self.seed(prs=[{**self.pr("x"), **other}])
+        self.land()
+        assert [p["head"] for p in self.prs()][1:] == ["sr/24"]
+
+    @pytest.mark.parametrize("secret", [False, True], ids=["published", "not-published"])
+    def test_ac3_task_branch_pr_closes_only_once_the_milestone_is_published(self, secret):
+        tree = self.worktree(files={"conf": f"token = {SECRET}\n"} if secret else None)
+        self.git(tree, "push", "-q", "origin", "sr/24-T1")
+        self.seed(prs=[self.pr("sr/24-T1")])
+        self.again()
+        task = self.prs()[0]
+        assert task["state"] == ("open" if secret else "closed")
+        assert [self.target() in c for c in task.get("comments", [])] == ([] if secret else [True])
+        assert self.git(self.origin, "for-each-ref", "refs/heads/sr/24-T1")
+
+    def test_ac2_milestone_on_main_publishes_nothing(self):
+        self.commit(self.repo, {"old": "o\n"}, "feat: old\n\nTask: 24-T9\n")
+        self.worktree()
+        refs = self.git(self.origin, "for-each-ref")
+        r = self.again()
+        assert "published" not in r.stdout
+        assert self.git(self.origin, "for-each-ref") == refs and not self.prs()

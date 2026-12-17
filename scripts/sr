@@ -7,7 +7,7 @@
     sr task state <id> <state>             set todo|doing|review|changes|blocked|done
     sr task note  <id> <worker> <text>     add a note
     sr check <id>                          run the task's checks in its worktree
-    sr land  <id> [--wait SECONDS=300]     squash, check, advance the target; no push
+    sr land  <id> [--wait SECONDS=300]     squash, check, advance, publish the target
     sr push  <src> [<branch>]              secret-scan, then publish to origin
 
 `-C REPO` (before the group) runs as if started in REPO. A task id is `<key>-T<n>`
@@ -22,7 +22,11 @@ out; a worktree that does is fast-forwarded and must be clean.
 Checks are the task's `done_when` commands plus the lines of `.sr-checks` on main
 and on the target, and any the task branch adds. Untracked files the checks create are moved to
 `<git common dir>/sr-leftovers/`.
-`push` publishes a local branch, or a commit under <branch>, to `origin`; it is the
+After landing on a milestone branch, `land` publishes it as `push` does and opens its
+draft PR to main, unless a PR (open or closed) already has that head or a stacked
+release is open; an open PR of the landed task branch is closed with a comment. A
+failure there prints `not published: <reason>`, the landing stands, and a rerun retries.
+`push` publishes a local branch, or a commit under <branch>, to `origin`; it makes the
 only branch push here. It only fast-forwards, and refuses main, origin's default
 branch and held work (`git config branch.<name>.srpublish false`). Every commit not
 on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
@@ -563,8 +567,54 @@ def still_on(main, commit, ref):
     return tree == git(main, "rev-parse", f"{ref}^{{tree}}")
 
 
+def pulls(*args):
+    """PRs of this repository's own branches that `gh pr list` returns for `args`."""
+    found = gh("pr", "list", "--limit", "1000",
+               "--json", "number,headRefName,isCrossRepository", *args)
+    return [pr for pr in found if not pr["isCrossRepository"]]
+
+
+def draft_pr(repo, branch, key):
+    """Open the draft PR of milestone `branch` in `repo` (`owner/name`) if it is due.
+
+    Not due if any PR, open or closed, ever had this head, or the release of `key`
+    is open as stacked PRs.
+    """
+    if pulls("--head", branch, "--state", "all"):
+        return
+    stack = re.compile(rf"sr/close-{re.escape(key)}(-.*)?")
+    if any(stack.fullmatch(pr["headRefName"]) for pr in pulls("--state", "open")):
+        return
+    subjects = git(".", "log", "--reverse", "--format=%s", f"{MAIN}..refs/heads/{branch}")
+    gh("api", "-X", "POST", f"repos/{repo}/pulls", payload={
+        "head": branch, "base": short(MAIN), "draft": True,
+        "title": subjects.split("\n")[0] or branch,
+        # `Refs`, not `Closes`: merging a milestone must not close its spec issue.
+        "body": f"Refs #{key}" if key.isdigit() else f"Milestone {key}"})
+
+
+def publish_milestone(task, ref, commit):
+    """Put milestone branch `ref`, which now holds `task` as `commit`, up for review.
+
+    Prints the outcome instead of raising: the landing stands whether or not it worked.
+    """
+    repo, branch = f"{task.owner}/{task.name}", short(ref)
+    try:
+        sha, _ = publish(branch)
+        print(f"published {branch} {sha}")
+        draft_pr(repo, branch, task.id.rsplit("-", 1)[0])
+        # Only now that the work is visible elsewhere may the task's own PR close.
+        for pr in pulls("--head", f"sr/{task.id}", "--state", "open"):
+            gh("api", "-X", "POST", f"repos/{repo}/issues/{pr['number']}/comments",
+               payload={"body": f"Landed on `{branch}` as {commit}. The branch is kept."})
+            gh("api", "-X", "PATCH", f"repos/{repo}/pulls/{pr['number']}",
+               payload={"state": "closed"})
+    except (Refused, OSError) as e:
+        print(f"not published: {e}")
+
+
 def land(id, wait):
-    """Land task `id`, then remove its worktree and mark it done. Never pushes.
+    """Land task `id`, remove its worktree, mark it done and publish its milestone.
 
     Rerunning after a partial failure only finishes what was left undone.
     """
@@ -595,7 +645,9 @@ def land(id, wait):
         except (Refused, OSError) as e:
             raise Refused(f"landed {commit}, but {step} was not done: {e}\n"
                           f"rerun `sr land {id}` to finish")
-        print(f"landed {commit}")
+        print(f"landed {commit}", flush=True)
+        if ref != MAIN:  # inside the lock, so two landings cannot both open a PR
+            publish_milestone(task, ref, commit)
 
 
 def held_branches():
