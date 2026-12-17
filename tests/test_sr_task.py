@@ -24,6 +24,11 @@ def locked(change=None):
                 json.dump(data, f)
         return data
 
+def data_pr(url):
+    """True for a comment on a pull request (numbered from 500), not on the spec issue."""
+    parts = url.split("/")
+    return parts[-1] == "comments" and int(parts[-2]) >= 500
+
 def who(login):
     return {"login": login} if login else None
 
@@ -43,6 +48,34 @@ elif args[:2] == ["api", "graphql"]:
              "comments": {"pageInfo": {"hasNextPage": end < len(data["comments"]), "endCursor": str(end)},
                           "nodes": [node(c) for c in data["comments"][start:end]]}}
     print(json.dumps({"data": {"repository": {"issue": issue}}}))
+elif args[:2] == ["pr", "list"]:
+    opts = dict(zip(args[2::2], args[3::2]))
+    data = locked()
+    if data.get("pr_error"):
+        sys.exit("HTTP 502")
+    state = opts.get("--state", "open")
+    print(json.dumps([{"number": p["number"], "headRefName": p["head"],
+                       "isCrossRepository": p.get("fork", False)}
+                      for p in data.get("prs", [])
+                      if opts.get("--head", p["head"]) == p["head"]
+                      and state in ("all", p["state"])]))
+elif args[:2] == ["api", "-X"] and ("/pulls" in args[3] or data_pr(args[3])):
+    method, url = args[2], args[3]
+    sent = json.load(sys.stdin)
+
+    def change(data):
+        prs = data.setdefault("prs", [])
+        if url.endswith("/pulls"):
+            prs.append({**sent, "number": 500 + len(prs), "state": "open"})
+            return
+        number = int(url.removesuffix("/comments").rsplit("/", 1)[1])
+        pr = next(p for p in prs if p["number"] == number)
+        if url.endswith("/comments"):
+            pr.setdefault("comments", []).append(sent["body"])
+        else:
+            pr.update(sent)
+    locked(change)
+    print("{}")
 elif args[:2] == ["api", "-X"]:
     method, url = args[2], args[3]
     body = json.load(sys.stdin)["body"]

@@ -14,7 +14,9 @@ def block(number, done_when="done_when: `true`", state="review"):
             f"{done_when}\nstate: {state}\n")
 
 
-class TestLand:
+class LandCase:
+    """A repo with a bare `origin`, a fake `gh` and task `24-T1`; no tests of its own."""
+
     @pytest.fixture(autouse=True)
     def env(self, tmp_path):
         tmp = self.tmp = tmp_path.resolve()
@@ -81,7 +83,9 @@ class TestLand:
         assert self.git(self.repo, "status", "--porcelain") in ("", "?? dirty")
         assert self.git(tree, "symbolic-ref", "--short", "HEAD") == "sr/24-T1"
 
-    def test_ac6_land_one_squash_commit_on_milestone_cleanup_no_push(self):
+
+class TestLand(LandCase):
+    def test_ac6_land_one_squash_commit_on_milestone_cleanup_main_not_pushed(self):
         tree = self.worktree()
         self.commit(tree, {"more": "m\n"})
         (self.repo / "dirty").write_text("d")  # the main checkout is not the target
