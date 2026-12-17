@@ -1079,15 +1079,16 @@ def sweep(act):
 
     One failing branch or worktree is reported and never stops the rest.
     """
+    repo = origin = None
     try:
-        git(".", "remote", "get-url", "origin")
+        origin = git(".", "remote", "get-url", "origin")
         found = gh("repo", "view", "--json", "owner,name")
         repo = f"{found['owner']['login']}/{found['name']}"
     except Refused as e:
-        repo = None
         print(f"cannot use GitHub, nothing published: {e}")
+        act = False  # branches are still listed, so stale work shows
     base = MAIN
-    if repo:
+    if origin:
         try:
             git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
                 "origin", MAIN)
@@ -1097,7 +1098,7 @@ def sweep(act):
             print(f"cannot fetch origin's main, nothing published: {e}")
     quiet = True
     refs = git(".", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
-    for entry in refs.splitlines() if repo else ():
+    for entry in refs.splitlines() if origin else ():
         sha, _, ref = entry.partition(" ")
         if ref == MAIN:
             continue

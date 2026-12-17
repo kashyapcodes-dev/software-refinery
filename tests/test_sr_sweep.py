@@ -272,6 +272,21 @@ class TestSweep(LandCase):
         assert "gh pr failed" in self.line(out, "topic") and "gh pr failed" in self.line(out, "other")
         assert self.remote("topic") == tip and not self.prs()
 
+    def test_ac10_gh_down_still_lists_unpublished_branches(self):
+        self.branch("topic", date="2000-01-01T00:00:00Z")
+        self.branch("done", {"a": "a\n"})
+        self.git(self.repo, "push", "-q", "origin", "done:main")
+        shim = self.tmp / "down" / "gh"
+        shim.parent.mkdir()
+        shim.write_text("#!/bin/sh\necho 'HTTP 401: Bad credentials' >&2\nexit 1\n")
+        shim.chmod(0o755)
+        self.env["PATH"] = f"{shim.parent}:{self.env['PATH']}"
+        out = self.publish()
+        assert "cannot use GitHub, nothing published" in out and "401" in out, out
+        assert "STALE" in self.line(out, "topic") and "not published yet" in out, out
+        self.silent(out, "done")
+        assert not self.remote("topic") and not self.prs()
+
     def test_ac6_no_github_project_publishes_nothing(self):
         self.branch("topic")
         self.git(self.repo, "remote", "remove", "origin")
