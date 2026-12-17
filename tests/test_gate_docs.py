@@ -81,6 +81,16 @@ def test_ac13_stack_stops_at_the_first_required_pr():
         "first `required` PR and all above it", "After a partial merge")
 
 
+def test_38_ac1_ac11_only_the_reviewed_head_merges_unasked():
+    has(RULE, "Unreviewed head", "both `qa.md` and `review.md`'s `reviewed:`",
+        "exactly the sha this skill pushed there", "git diff --name-only R <head>",
+        "`docs/devlog/`, CHANGELOG, the repo's spec file",
+        "only if the repo owner authored it")
+    has(CLOSE, "`.refinery/<key>/pushed.md`", "never read back from origin",
+        "has commits release did not push")
+    has(STACK, "Items 1, 3, 6 and 7 are judged per PR")
+
+
 @pytest.mark.parametrize("path", POINTERS)
 def test_ac14_other_files_point_to_the_rule(path):
     has(read(path), "\"Approval\"")

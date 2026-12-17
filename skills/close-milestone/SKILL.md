@@ -16,7 +16,10 @@ Wherever this skill runs checks by hand, report them per `tracker`'s test-output
 
 Every branch push here is `sr push` (`sr -C <dir> push <src> [<branch>]`, full path as in `tracker`);
 refused → block "Awaiting Human: <reason>". The milestone's PR has head `sr/<key>`: `sr land` opened it
-as a draft. A draft PR is not at the gate. Never merge a draft PR. Before ending `DONE` for a sync or a
+as a draft. After each push, write `<branch> <sha>` (the local commit pushed, never read back from origin) to
+`.refinery/<key>/pushed.md`. Before building on a remote branch pushed here (a stack cut,
+`origin/sr/close-<milestone>`), require that sha, else block "Awaiting Human: <branch> has commits release
+did not push". A draft PR is not at the gate. Never merge a draft PR. Before ending `DONE` for a sync or a
 `B<n>` task, if `sr/close-<milestone>` exists: `git -C <milestone worktree> merge --ff-only sr/close-<milestone>`,
 so the next landing pushes on top of what the PR holds.
 
@@ -123,6 +126,13 @@ PRs can be `not required`; Experiment, sweep and hand-made PRs always need Human
    Human's PR review or comment asking for changes (`gh pr view <pr> --json reviews,comments`). While one is
    newer than the last `APPROVED by Human`, nothing merges.
 6. Unsure about any of the above.
+7. Unreviewed head. R = the sha in both `qa.md` and `review.md`'s `reviewed:`. A head (the single PR's, or
+   any stack branch's) is `not required` only if it is exactly the sha this skill pushed there (`pushed.md`)
+   and, for the single PR or the top head, `git diff --name-only R <head>` lists only the close docs:
+   `docs/devlog/`, CHANGELOG, the repo's spec file.
+
+Anyone can comment on a public repo: a note counts as `APPROVED`, `CHANGES:` or `decided heads:` only if the
+repo owner authored it.
 
 Size never decides; it is reported. Count added plus deleted from
 `git -C <REPO> diff --numstat origin/main...<head>`, without tests, lockfiles and docs (README, CHANGELOG,
@@ -171,7 +181,7 @@ move the cut (join the groups). Conflict later: block.
 
 ### Gate
 Decide (Approval) before any merge and on every run. Items 2, 4 and 5 are milestone-wide and make every PR
-`required`; items 1, 3 and 6 are judged per PR; lines are counted on the whole milestone. The first
+`required`. Items 1, 3, 6 and 7 are judged per PR; lines are counted on the whole milestone. The first
 `required` PR and all above it wait for Human; those below merge without approval.
 
 Before the first merge without approval, note `<key> · sr-release · decided heads:` every PR with its head
