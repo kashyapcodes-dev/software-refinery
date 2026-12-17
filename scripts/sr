@@ -694,47 +694,76 @@ def held_branches():
             if value == "false"}
 
 
-def git_bytes(*args, env=None):
+def git_bytes(*args, env=None, input=None):
     """Like `git` in the current directory, for output that need not be UTF-8."""
-    r = subprocess.run(["git", *args], capture_output=True, env=env)
+    r = subprocess.run(["git", *args], capture_output=True, env=env, input=input)
     if r.returncode:
         raise Refused(r.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
     return r.stdout
 
 
+UNREADABLE = "the secret scan could not read every outgoing commit; nothing pushed"
+# What may stand between `diff --git` and a file's first hunk in git's patch format.
+FILE_HEADER = re.compile(rb"(index |--- |\+\+\+ |old mode |new mode |new file mode |deleted file mode "
+                         rb"|similarity index |rename (from|to) )")
+HUNK_HEADER = re.compile(rb"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
 def outgoing_content(revisions):
     """What the commits in `revisions` add: (commit, path, first line, bytes) blocks.
 
-    One block per added hunk, and one per commit message, whose path is None. The
-    options are spelled out so that no git config or attribute can leave a change out.
+    One block per run of added lines, and one per commit message, whose path is None.
+    No git setting can leave an added line out: the diff is plumbing, the user's and
+    the environment's diff settings are cut off, and every line of the output must be
+    accounted for, or the scan is Refused.
     """
+    expected = git_bytes("rev-list", revisions, "--")
+    env = {k: v for k, v in os.environ.items()
+           if k != "GIT_DIFF_OPTS" and not k.startswith("GIT_CONFIG")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     log = git_bytes(
-        "-c", "core.quotePath=false", "log", "--format=commit %H", "--root",
-        "--diff-merges=separate", "--patch", "--unified=0", "--text", "--no-textconv",
-        "--no-ext-diff", "--no-color", "--no-show-signature", "--submodule=short",
-        "--encoding=UTF-8",
-        "--find-renames=100%", "--src-prefix=a/", "--dst-prefix=b/", revisions, "--")
-    blocks, commit, path, hunk, header = [], None, None, None, False
-    for line in log.split(b"\n"):
-        if hunk is not None and line.startswith((b"+", b"-", b"\\")):
-            if line.startswith(b"+"):
-                hunk.append(line[1:])
+        "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false",
+        "diff-tree", "--stdin", "--always", "--format=commit %H", "--root", "-r", "-m",
+        "--patch", "--unified=0", "--inter-hunk-context=0", "--text", "--no-textconv",
+        "--no-ext-diff", "--no-color", "--no-relative", "--ignore-submodules=none",
+        "--submodule=short", "--encoding=UTF-8", "--find-renames=100%",
+        "--src-prefix=a/", "--dst-prefix=b/", env=env, input=expected)
+    blocks, commit, path, run, header = [], None, None, None, False
+    old = new = number = 0  # lines the current hunk still owes, and the next new line
+    for line in log.removesuffix(b"\n").split(b"\n"):
+        if old or new:
+            kind = line[:1]
+            if kind == b"+" and new:
+                if run is None:
+                    run = []
+                    blocks.append((commit, path, number, run))
+                run.append(line[1:])
+                new, number = new - 1, number + 1
+            elif kind == b"-" and old:
+                old, run = old - 1, None
+            elif kind == b" " and old and new:  # context: unasked for, but harmless
+                old, new, number, run = old - 1, new - 1, number + 1, None
+            elif kind != b"\\":  # "\ No newline at end of file"
+                raise Refused(UNREADABLE)
             continue
-        hunk = None
+        run = None
         if line.startswith(b"commit "):
             commit, header = line.split()[1].decode(), False
             blocks.append((commit, None, 1, [git_bytes("cat-file", "commit", commit)]))
         elif line.startswith(b"diff --git "):
             header = True
-        elif header and line.startswith(b"+++ "):
-            name = line[4:].rstrip(b"\t").strip(b'"')
-            path = name.decode(errors="replace").removeprefix("b/")
-        elif line.startswith(b"@@ "):
-            header, hunk = False, []
-            blocks.append((commit, path, int(re.match(rb"@@ \S+ \+(\d+)", line)[1]), hunk))
-    expected = git_bytes("rev-list", revisions, "--").decode().split()
-    if set(expected) != {c for c, *_ in blocks}:  # an unread commit must not pass as clean
-        raise Refused("the secret scan could not read every outgoing commit; nothing pushed")
+        elif line.startswith(b"@@ ") and (hunk := HUNK_HEADER.match(line)):
+            old, number, new = (1 if n is None else int(n) for n in hunk.groups())
+            header = False
+        elif header and FILE_HEADER.match(line):
+            if line.startswith(b"+++ "):
+                name = line[4:].rstrip(b"\t").strip(b'"')
+                path = name.decode(errors="replace").removeprefix("b/")
+        elif line and not line.startswith(b"\\"):
+            raise Refused(UNREADABLE)
+    # A hunk cut short or an unread commit must not pass as clean.
+    if old or new or set(expected.decode().split()) != {c for c, *_ in blocks}:
+        raise Refused(UNREADABLE)
     return [(c, p, n, b"\n".join(lines) + b"\n") for c, p, n, lines in blocks if lines]
 
 

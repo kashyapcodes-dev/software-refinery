@@ -104,6 +104,43 @@ class TestPush:
         self.commit({"conf": f"token = {SECRET}\n"})
         self.assert_finding(self.refused("work"), "conf")
 
+    @pytest.mark.parametrize("key, value, extra", [
+        ("diff.interHunkContext", "10", None), (None, None, {"GIT_DIFF_OPTS": "--unified=3"}),
+        (None, None, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.interHunkContext",
+                      "GIT_CONFIG_VALUE_0": "10"}),
+        ("diff.suppressBlankEmpty", "true", {"GIT_DIFF_OPTS": "--unified=3"}),
+        ("core.bigFileThreshold", "1", None),
+        ("diff.ignoreSubmodules", "all", None)],
+        ids=["interhunk", "diff-opts", "env-config", "blank-context", "big-file",
+             "submodules"])
+    def test_ac11_context_lines_do_not_end_the_scan(self, key, value, extra):
+        self.git("checkout", "-q", "main")
+        self.commit({"conf": "a\nb\n\nc\nd\n"})
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "-B", "work")
+        if key:
+            self.git("config", key, value)
+        self.commit({"conf": f"new\na\nb\n\nc\ntoken = {SECRET}\nd\n"})
+        self.assert_finding(self.refused("work", env=extra), "conf")
+
+    @pytest.mark.parametrize("damage", [
+        "s/^+token.*/?/", "/^+token/d", "s/^@@ .*/@@@ -1 -1 +1 @@@/",
+        "s/^diff --git.*/Binary files differ/"],
+        ids=["unknown-line", "short-hunk", "combined-hunk", "unknown-header"])
+    def test_ac11_output_the_scanner_cannot_read_is_refused(self, damage):
+        self.commit({"conf": f"token = {SECRET}\n"})
+        shim = self.tmp / "bin" / "git"
+        shim.parent.mkdir()
+        shim.write_text(f"""#!/bin/sh
+case " $* " in
+*" diff-tree "*) '{shutil.which("git")}' "$@" | sed '{damage}' ;;
+*) exec '{shutil.which("git")}' "$@" ;;
+esac
+""")
+        shim.chmod(0o755)
+        out = self.refused("work", env={"PATH": f"{shim.parent}:{os.environ['PATH']}"})
+        assert "could not read" in out, out
+
     def test_ac11_graft_file_does_not_hide_a_commit(self):
         self.commit({"conf": f"{SECRET}\n"})
         secret = self.git("rev-parse", "HEAD")
