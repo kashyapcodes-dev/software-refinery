@@ -34,7 +34,8 @@ any branch carrying one of its commits that is not on origin's main. Every commi
 on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
 nothing. Scan settings are sr's own: `GITLEAKS_*`, `.gitleaks.toml` and any
 `.gitleaksignore` in the environment, checkout or pushed branch have no effect. False
-positives go in `.gitleaksignore` on origin's main.
+positives are accepted only by `.gitleaksignore` on origin's main: a fingerprint
+`[<commit>:]<path>:<rule>:<line>`, or `allow:<rule>:<path regex>` for recorded fixtures.
 `sweep` prints one line per local branch with work that neither main nor an open or
 merged PR holds, per worktree with uncommitted files, and per detached worktree with
 commits on no branch or remote; work over a day old is marked STALE. With `--publish`
@@ -797,28 +798,45 @@ def gitleaks(files):
         found = [(f["RuleID"], f["File"], f["StartLine"]) for f in json.loads(r.stdout)]
     except (ValueError, TypeError, KeyError):
         found = None
-    # A failed `git diff` still exits 0 with an empty report; only the log shows it.
-    if found is None or not found and (r.returncode or re.search(rb"\b(ERR|FTL)\b", r.stderr)):
+    # A failed or partial `git diff` can still exit 0, or report some findings; only
+    # the log shows it. 1 means the report is not empty.
+    if found is None or r.returncode != bool(found) or re.search(rb"\b(ERR|FTL)\b", r.stderr):
         raise Refused(f"the secret scan failed (gitleaks exit {r.returncode}); nothing pushed")
     return found
 
 
 def false_positives(base):
-    """Fingerprints in `.gitleaksignore` on `base`, origin's main; no branch can add one."""
-    if not base:
-        return set()
-    try:
-        text = git_bytes("cat-file", "blob", f"{base}:.gitleaksignore")
-    except Refused:
-        return set()
-    return {line.strip() for line in text.decode(errors="replace").splitlines()}
+    """What `.gitleaksignore` on `base`, origin's main, accepts; no branch can add to it.
+
+    Returns (fingerprints, [(rule, path pattern)]) from its two kinds of line:
+    `[<commit>:]<path>:<rule>:<line>` and `allow:<rule>:<path regex>`.
+    """
+    fingerprints, allowed = set(), []
+    if not base or not git_bytes("ls-tree", "--full-tree", base, "--", ".gitleaksignore"):
+        return fingerprints, allowed
+    text = git_bytes("cat-file", "blob", f"{base}:.gitleaksignore")
+    for line in map(str.strip, text.decode(errors="replace").splitlines()):
+        if not line.startswith("allow:"):
+            fingerprints.add(line)
+            continue
+        try:
+            _, rule, pattern = line.split(":", 2)
+            allowed.append((rule, re.compile(pattern)))
+        except (ValueError, re.error):
+            raise Refused(f"bad line in .gitleaksignore on origin's main: {line}")
+    return fingerprints, allowed
+
+
+FALSE_POSITIVE_HELP = """\
+False positive? Only .gitleaksignore on origin's main (changed through a PR) accepts one:
+  <path>:<rule>:<line>          that one line
+  allow:<rule>:<path regex>     that rule in every file whose whole path matches"""
 
 
 def scan(revisions, base):
     """Refused if the files or message of any commit in `revisions` hold a secret.
 
-    A finding in a file is a false positive if `.gitleaksignore` on `base` lists it as
-    `[<commit>:]<path>:<rule>:<line>`.
+    A finding in a file is a false positive if `false_positives(base)` accepts it.
     """
     blocks = outgoing_content(revisions)
     if not blocks:
@@ -831,15 +849,19 @@ def scan(revisions, base):
         files[f"{i}/_"] = data
         if path:
             files[f"{i}/{os.path.basename(path)}"] = data
-    ignored, lines = false_positives(base), set()
+    (ignored, allowed), lines, in_file = false_positives(base), set(), False
     for rule, name, line in gitleaks(files):
         commit, path, first, _ = blocks[int(name.split("/")[0])]
-        entry = f"{path}:{rule}:{first + line - 1}"
-        if path and (entry in ignored or f"{commit}:{entry}" in ignored):
+        number = first + line - 1
+        entry = f"{path}:{rule}:{number}"
+        if path and (entry in ignored or f"{commit}:{entry}" in ignored
+                     or any(r == rule and p.fullmatch(path) for r, p in allowed)):
             continue
-        lines.add(f"  {rule} in {path or 'commit message'} at {commit[:12]}")
+        in_file = in_file or path is not None
+        lines.add(f"  {rule} in {path or 'commit message'} at {commit[:12]}, line {number}")
     if lines:
-        raise Refused("\n".join(["secrets found; nothing pushed", *sorted(lines)]))
+        help = [FALSE_POSITIVE_HELP] if in_file else []
+        raise Refused("\n".join(["secrets found; nothing pushed", *sorted(lines), *help]))
 
 
 def publish(src, branch=None):

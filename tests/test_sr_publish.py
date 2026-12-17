@@ -1,6 +1,6 @@
 """#37 AC-2/3/11..13: `scripts/sr push|land` publishing to a local bare `origin` with the real
 gitleaks and a fake `gh`."""
-import json, os, shutil, subprocess, sys
+import base64, hashlib, json, os, shutil, subprocess, sys
 
 import pytest
 
@@ -93,6 +93,80 @@ class TestPush:
         self.git("push", "-q", "origin", "main")
         r = self.sr("work")
         assert r.returncode == 0, r.stderr
+
+    # Built at run time, as SECRET is: what a recorded cassette and a go.sum hold.
+    KEY = hashlib.sha256(b"request").hexdigest()
+    FIXTURES = {
+        f"tests/cassettes/{KEY}.json": f'{{\n  "key": "{KEY}"\n}}\n',
+        "go.sum": "github.com/go-chi/jwtauth v1.2.0 h1:"
+                  + base64.b64encode(hashlib.sha256(b"module").digest()).decode() + "\n"}
+    ALLOW = ("# recorded fixtures\nallow:generic-api-key:tests/cassettes/[0-9a-f]{64}\\.json\n"
+             "allow:generic-api-key:(.*/)?go\\.sum\n")
+
+    def commit_fixtures(self, files):
+        for name in files:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        self.commit(files)
+
+    def on_main(self, files):
+        self.git("checkout", "-q", "main")
+        self.commit(files)
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "work")
+
+    def test_ac7_allowed_paths_on_origin_main_let_fixtures_through(self):
+        self.on_main({".gitleaksignore": self.ALLOW})
+        self.git("merge", "-q", "main")
+        self.commit_fixtures(self.FIXTURES)
+        r = self.sr("work")
+        assert r.returncode == 0, r.stderr
+
+    @pytest.mark.parametrize("where", ["branch", "untracked", "local-main"])
+    def test_ac11_allowed_paths_elsewhere_are_ignored(self, where):
+        self.commit_fixtures(self.FIXTURES)
+        if where == "local-main":
+            self.git("checkout", "-q", "main")
+        (self.repo / ".gitleaksignore").write_text(self.ALLOW)
+        if where != "untracked":
+            self.commit({})
+        out = self.refused("work")
+        assert "go.sum" in out and f"{self.KEY}.json" in out, out
+        assert "allow:<rule>:<path regex>" in out and "origin's main" in out, out
+
+    @pytest.mark.parametrize("path, content", [
+        ("conf", f"token = {SECRET}\n"),                          # another path
+        ("tests/cassettes/x.json", f"token = {SECRET}\n"),        # not the whole pattern
+        (f"tests/cassettes/{KEY}.json", f"token = {SECRET}\n")])  # another rule
+    def test_ac11_an_allowed_path_accepts_only_its_rule_and_path(self, path, content):
+        self.on_main({".gitleaksignore": self.ALLOW})
+        self.commit_fixtures({path: content})
+        self.assert_finding(self.refused("work"), path)
+
+    def test_ac11_a_commit_message_cannot_be_allowed(self):
+        self.on_main({".gitleaksignore": "allow:github-pat:.*\n"})
+        self.commit({}, f"token = {SECRET}")
+        self.assert_finding(self.refused("work"), "commit message")
+
+    def test_ac11_an_unreadable_pattern_on_origin_main_is_refused(self):
+        self.on_main({".gitleaksignore": "allow:github-pat:(\n"})
+        self.commit({"conf": f"token = {SECRET}\n"})
+        assert "allow:github-pat:(" in self.refused("work")
+
+    @pytest.mark.parametrize("status, log", [(1, "ERR partial scan"), (2, "")],
+                             ids=["logged", "exit-code"])
+    def test_ac11_a_partial_scan_is_refused_despite_accepted_findings(self, status, log):
+        self.on_main({".gitleaksignore": "conf:github-pat:1\n"})
+        self.commit({"conf": "x\n"})
+        shim = self.tmp / "bin" / "gitleaks"
+        shim.parent.mkdir()
+        shim.write_text(f"""#!/bin/sh
+echo '[{{"RuleID": "github-pat", "File": "1/_", "StartLine": 1}}]'
+echo '{log}' >&2
+exit {status}
+""")
+        shim.chmod(0o755)
+        out = self.refused("work", env={"PATH": f"{shim.parent}:{os.environ['PATH']}"})
+        assert "secret scan failed" in out, out
 
     @pytest.mark.parametrize("key, value", [
         ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.diff", "always"),
