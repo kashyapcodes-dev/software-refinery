@@ -1,7 +1,7 @@
 ---
 name: implement-task
-description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch in its own worktree, runs the task's done-when checks and, when green, merges it into the milestone branch. Handles bug tasks. Never touches main or pushes.
-version: 0.5.1
+description: sr-coder skill. Implements one commit-sized task test-first on a short-lived branch in its own worktree, runs the task's done-when checks and, when green, merges it into the milestone branch. Handles bug tasks. Never touches main; publishes only through sr land.
+version: 0.6.0
 metadata:
   hermes:
     tags: [sdlc, tdd, git, trunk-based]
@@ -46,7 +46,8 @@ metadata:
    `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> land <id>` (maximum tool timeout). One command locks,
    squashes onto `sr/<key>` with the task's commit message, `Task:` and `Covers:` lines, checks
    that commit, advances the branch, removes the worktree and branch, sets `done` and notes the
-   sha. It never pushes. Then end `DONE`. On refusal:
+   sha. It then publishes `sr/<key>` and opens its draft PR if one is due; `not published: <reason>`
+   does not undo the landing: note the reason. Then end `DONE`. On refusal:
    - Conflict or red check → rebase, fix, re-check, rerun. The milestone branch is unchanged,
      your branch and worktree stay.
    - A checkout that must be clean is dirty (Human's; don't touch) → block "Awaiting Human:
@@ -70,7 +71,8 @@ metadata:
    "merged <short sha>" and set `state: done`.
 9. **Bug tasks** (from review or QA) work the same way, starting with a failing test that
    reproduces the bug.
-10. Never push; never commit on or merge into main.
+10. Never `git push`, and never commit on or merge into main: publishing is `sr land`'s job (`tracker`,
+    "Publishing").
 
 ## Guardrails (learned from traces)
 - **Paths.** Run from the repo/worktree root. Packages live at `apps/<x>` and `packages/<x>` only;

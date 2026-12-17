@@ -14,6 +14,8 @@ The checkout is live: keep it on `main`; do branch work in a git worktree. Updat
 
 Flow: each task merges into the milestone branch `sr/<key>` once its checks pass; one review, then QA, cover that branch; `main` changes only at Gate 3.
 
+Publishing: Never push straight to `main`; every change reaches `main` through a PR. Work branches may be pushed after a clean secret scan (`sr push`, `sr land`, `sr sweep --publish`), so each milestone shows as a draft PR from its first task. Only `sr-release` or a human merges, and whether a merge needs human approval is set by the gate policy (#38). "refinery status" sweeps every unpublished branch to a draft PR; to hold one back, see the refinery skill's Status section first.
+
 | Worker | Runtime | Skill |
 |---|---|---|
 | sr-pm | Hermes, Claude Code | write-spec |
@@ -31,7 +33,7 @@ Work is tracked in GitHub issues, or in `.refinery/spec.md` when unavailable (`t
 
 ### Allow rule for `sr`
 
-`sr` reads tasks, sets state, adds notes, runs checks and merges tasks into the milestone branch (GitHub trackers only). For unattended workers, Human adds this single rule to their own settings (`<you>` = your user name):
+`sr` reads tasks, sets state, adds notes, runs checks and merges tasks into the milestone branch (GitHub trackers only). It also pushes work branches and opens or closes their PRs. For unattended workers, Human adds this single rule to their own settings (`<you>` = your user name):
 
 ```
 Bash(python3 /Users/<you>/.software-refinery/scripts/sr:*)
@@ -39,7 +41,7 @@ Bash(python3 /Users/<you>/.software-refinery/scripts/sr:*)
 
 - Covers only the main-install copy at that path, never a task worktree's `scripts/sr`.
 - Stop workers editing that copy with Edit deny rules on the path and on its link target (this clone): `Edit(//Users/<you>/.software-refinery/scripts/sr)` and `Edit(//<clone>/scripts/sr)`. This does not stop shell writes; review is the guard. Releasing a change to `sr` changes the allowed script.
-- Risk: the rule allows whatever the owner's `done_when`, `.sr-checks` and branch tests execute, in any `-C` repo.
+- Risk: the rule lets workers publish to `origin` (never `main`), and allows whatever the owner's `done_when`, `.sr-checks` and branch tests execute, in any `-C` repo.
 - `.sr-checks`: tracked file on main, one check command per line (`#` comments). A task branch can add lines, not remove them. Without it (and none added by the branch), `check` and `land` refuse.
 
 Gates: 1 approve spec · 2 approve plan · 3 approve milestone close. Projects live in `~/refinery/<slug>`.

@@ -1,7 +1,7 @@
 ---
 name: tracker
 description: Shared protocol for refinery workers and the foreman. Where specs, tasks, hand-offs and approvals live (GitHub issues, else a local spec file) and the rules every worker follows.
-version: 0.5.0
+version: 0.6.0
 metadata:
   hermes:
     tags: [sdlc, github, trunk-based]
@@ -112,11 +112,19 @@ key or slug. Opt-in: none for a bug fix or feature that claims no improvement. T
 - **Trunk-based:** `main` <- milestone branch `sr/<key>` <- short-lived task branch `sr/<id>`.
   `sr-coder` merges each task into `sr/<key>` as one squash commit once its checks pass; one review
   covers the whole milestone; `main` changes only at Gate 3.
-  **Never push** or deploy; the one exception is `sr-release`, which pushes its `sr/close-<milestone>` and stack branches (and deletes them) and tag, and merges the PRs (nothing is ever pushed to `main` directly). Comments (and edits to the Tasks comment, spec body and labels) on the spec issue are the only remote writes.
+  **Publishing.** Never push straight to `main`; every change reaches `main` through a PR. Work
+  branches may be pushed after a clean secret scan, only by `sr push`, `sr land` and `sr sweep --publish`;
+  never `git push` a branch. Only `sr-release` or a human merges, and whether a merge needs human approval
+  is set by the gate policy (#38; today it does). Never deploy. The other remote writes: comments and edits
+  to the Tasks comment, spec body and labels on the spec issue, the draft PRs `sr` opens or closes, and
+  `sr-release`'s PR commands, tag and merged-branch deletes (`close-milestone`).
   An Experiment PR is Gate 3 too: only after Human's `APPROVED`. For it `sr-release` pushes `sr/close-exp-<id>` (and deletes it) and merges its PR, which changes only `experiments/<id>.md`.
 - Don't run a project's install or setup scripts against the real machine unless the task says
   to; read a script before passing it a flag such as `--help`. Report anything you changed
   outside REPO and its worktrees (links, config, installs), accidents included.
+- Before finishing, if your worktree still exists:
+  `git -C <worktree> status --porcelain --untracked-files=all`. Any output → not `DONE`; end
+  `BLOCKED: uncommitted files: <names>`.
 - Before finishing, record a note: what you did, branch/sha, check output, devlog material
   (decisions, mistakes and how you caught them). Set the task's state.
 - End your reply with one line: `DONE`, `REVIEW`, `CHANGES` or `BLOCKED: <reason>`.
