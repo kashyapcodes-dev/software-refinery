@@ -58,7 +58,7 @@ idea ─► Spec (sr-pm) ─[GATE 1]─► Plan (sr-architect) ─[GATE 2]─►
   (review or QA failures → bug tasks, merged the same way, then re-review and QA again)
   ─► Close (sr-release: devlog, spec status, PR) ─[GATE 3]─► PR merged to main + tag
 ```
-Only sr-release publishes: release branch → PR → merge on Gate 3. No other agent pushes; nobody pushes to main directly; no deploys. Gates and approvals: see `tracker`.
+Only sr-release publishes: release branch (or an Experiment PR, `tracker`) → PR → merge on Gate 3. No other agent pushes; nobody pushes to main directly; no deploys. Gates and approvals: see `tracker`.
 
 ## Load a task file ("load tasks <path>")
 For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
