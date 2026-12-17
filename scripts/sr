@@ -9,6 +9,7 @@
     sr check <id>                          run the task's checks in its worktree
     sr land  <id> [--wait SECONDS=300]     squash, check, advance, publish the target
     sr push  <src> [<branch>]              secret-scan, then publish to origin
+    sr sweep [--publish]                   report unpublished work, or publish it
 
 `-C REPO` (before the group) runs as if started in REPO. A task id is `<key>-T<n>`
 or `<key>-B<n>`; its spec issue is named by `.refinery/<key>/spec.md`. Only text
@@ -31,6 +32,11 @@ only branch push here. It only fast-forwards, and refuses main, origin's default
 branch and held work (`git config branch.<name>.srpublish false`). Every commit not
 on origin's main is scanned by gitleaks first; a finding or a failed scan pushes
 nothing. A `.gitleaksignore` in the main checkout lists false positives.
+`sweep` prints one line per local branch with work that neither main nor an open or
+merged PR holds, per worktree with uncommitted files, and per detached worktree with
+commits on no branch or remote; work over a day old is marked STALE. With `--publish`
+it pushes what it may and opens draft PRs; a PR closed unmerged is not recreated
+unless the branch has newer commits. It reports and goes on when one branch fails.
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
 Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
 """
@@ -50,15 +56,17 @@ def git(repo, *args):
     return r.stdout.rstrip("\n")
 
 
+def registered():
+    """The fields of each worktree registration, main checkout first; prunes nothing."""
+    records = git(".", "worktree", "list", "--porcelain", "-z").split("\0\0")
+    return [dict(f.partition(" ")[::2] for f in record.split("\0") if f)
+            for record in records if record]
+
+
 def worktrees():
     """Prune stale registrations, then list (path, branch ref or None); main first."""
     git(".", "worktree", "prune")
-    found = []
-    for record in git(".", "worktree", "list", "--porcelain", "-z").split("\0\0"):
-        fields = dict(f.partition(" ")[::2] for f in record.split("\0") if f)
-        if fields:
-            found.append((Path(fields["worktree"]), fields.get("branch")))
-    return found
+    return [(Path(w["worktree"]), w.get("branch")) for w in registered()]
 
 
 MAIN = "refs/heads/main"
@@ -570,27 +578,43 @@ def still_on(main, commit, ref):
 def pulls(*args):
     """PRs of this repository's own branches that `gh pr list` returns for `args`."""
     found = gh("pr", "list", "--limit", "1000",
-               "--json", "number,headRefName,isCrossRepository", *args)
+               "--json", "number,headRefName,headRefOid,state,isCrossRepository", *args)
     return [pr for pr in found if not pr["isCrossRepository"]]
 
 
-def draft_pr(repo, branch, key):
-    """Open the draft PR of milestone `branch` in `repo` (`owner/name`) if it is due.
+def pr_not_due(branch, key, states):
+    """Why `branch` gets no draft PR, or None if one is due.
 
-    Not due if any PR, open or closed, ever had this head, or the release of `key`
-    is open as stacked PRs.
+    Not due if a PR in `states` (`open` or `all`) has this head, or the release of
+    `key` (if any) is open as stacked PRs.
     """
-    if pulls("--head", branch, "--state", "all"):
-        return
-    stack = re.compile(rf"sr/close-{re.escape(key)}(-.*)?")
-    if any(stack.fullmatch(pr["headRefName"]) for pr in pulls("--state", "open")):
-        return
-    subjects = git(".", "log", "--reverse", "--format=%s", f"{MAIN}..refs/heads/{branch}")
+    if pulls("--head", branch, "--state", states):
+        return "a PR already has this head"
+    stack = key and re.compile(rf"sr/close-{re.escape(key)}(-.*)?")
+    if stack and any(stack.fullmatch(pr["headRefName"]) for pr in pulls("--state", "open")):
+        return "a stacked release is open"
+    return None
+
+
+def draft_pr(repo, branch, key, base=MAIN, states="all"):
+    """Open the draft PR of `branch` in `repo` (`owner/name`) unless `pr_not_due`.
+
+    Titled by the first commit it has over `base`. Returns why none was opened, or None.
+    """
+    reason = pr_not_due(branch, key, states)
+    if reason:
+        return reason
+    subjects = git(".", "log", "--reverse", "--format=%s", f"{base}..refs/heads/{branch}")
+    if not key:
+        body = f"Unpublished work on `{branch}`"
+    elif key.isdigit():
+        body = f"Refs #{key}"  # not `Closes`: merging must not close the spec issue
+    else:
+        body = f"Milestone {key}"
     gh("api", "-X", "POST", f"repos/{repo}/pulls", payload={
         "head": branch, "base": short(MAIN), "draft": True,
-        "title": subjects.split("\n")[0] or branch,
-        # `Refs`, not `Closes`: merging a milestone must not close its spec issue.
-        "body": f"Refs #{key}" if key.isdigit() else f"Milestone {key}"})
+        "title": subjects.split("\n")[0] or branch, "body": body})
+    return None
 
 
 def publish_milestone(task, ref, commit):
@@ -684,7 +708,7 @@ def gitleaks(main, *args, text=None):
 
 def scan(revisions):
     """Refused if the files or message of any commit in `revisions` hold a secret."""
-    main = git(".", "worktree", "list", "--porcelain", "-z").split("\0")[0].partition(" ")[2]
+    main = registered()[0]["worktree"]
     commits = git(".", "--no-replace-objects", "rev-list", revisions).split()
     if not commits:
         return
@@ -751,6 +775,172 @@ def publish(src, branch=None):
     return sha, branch
 
 
+def age(sha):
+    """`last commit <n>h|d ago`, with STALE once it is over a day old."""
+    seconds = time.time() - int(git(".", "log", "-1", "--format=%ct", sha, "--"))
+    hours = max(int(seconds // 3600), 0)
+    text = f"last commit {hours}h ago" if hours < 48 else f"last commit {hours // 24}d ago"
+    return text + (" STALE" if seconds > 86400 else "")
+
+
+def reaches(sha, oid, fetch):
+    """True if `oid` is `sha` or has it as an ancestor; None if `oid` cannot be read.
+
+    `oid` is a PR head, which may exist only on origin; `fetch` gets it from there.
+    """
+    def ancestor():
+        r = subprocess.run(["git", "merge-base", "--is-ancestor", sha, oid], capture_output=True)
+        return {0: True, 1: False}.get(r.returncode)
+
+    found = ancestor()
+    if found is None and fetch and oid:
+        try:
+            git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
+                "origin", oid)
+        except Refused:
+            return None
+        found = ancestor()
+    return found
+
+
+def sweep_branch(repo, branch, sha, base, act):
+    """Apply the sweep table to one branch: its line, or None if nothing is unpublished.
+
+    `base` is origin's main. Nothing is pushed or opened unless `act`.
+    """
+    try:
+        conflict = False
+        if merged(".", sha, base):
+            return None
+    except Refused:
+        conflict = True
+
+    name = branch.removeprefix("sr/")
+    key = None
+    if name != branch:
+        key = name.rsplit("-", 1)[0] if TASK_ID.fullmatch(name) else name
+
+    def line(reason):
+        return f"{branch} [{age(sha)}]: {reason}"
+
+    held = branch in held_branches()
+    open_prs, closed, unknown = [], [], None
+    try:
+        named = pulls("--head", branch, "--state", "all")
+        for pr in [*named, *pulls("--state", "all")]:
+            own = pr["headRefName"] == branch
+            if pr["state"] != "CLOSED" and reaches(sha, pr["headRefOid"], own):
+                return None
+        open_prs = [pr for pr in named if pr["state"] == "OPEN"]
+        closed = [pr for pr in named if pr["state"] == "CLOSED"]
+    except Refused as e:
+        unknown = e  # publish the branch, but open no PR on a guess
+
+    if held:
+        return line(f"held (branch.{branch}.srpublish is false)")
+    if not open_prs:
+        for pr in closed:  # an unreadable head counts as "no newer commits"
+            if reaches(sha, pr["headRefOid"], True) is not False:
+                return line(f"PR #{pr['number']} was closed unmerged; not reopened or recreated")
+        if conflict:
+            return line("conflicts with main; not published")
+        if branch.startswith("sr/close-") and not branch.startswith("sr/close-exp-"):
+            milestone = branch.removeprefix("sr/close-")
+            for pr in pulls("--state", "open") if not unknown else ():
+                k = pr["headRefName"].removeprefix("sr/")
+                if k != pr["headRefName"] and (milestone == k or milestone.startswith(f"{k}-")):
+                    return line(f"close pushes into that PR (#{pr['number']}); not published")
+
+    if not act:
+        if unknown:
+            return line(f"not published yet; PRs unknown: {unknown}")
+        if open_prs:
+            return line(f"not published yet: newer than its open PR #{open_prs[0]['number']}")
+        reason = pr_not_due(branch, key, "open")
+        return line(f"not published yet{f'; no PR: {reason}' if reason else ''}")
+
+    publish(branch)
+    pushed = f"published {sha[:12]}"
+    try:
+        if unknown:
+            raise unknown
+        if open_prs:
+            return f"{branch}: {pushed} into its open PR #{open_prs[0]['number']}"
+        reason = draft_pr(repo, branch, key, base, "open")
+    except Refused as e:
+        return line(f"{pushed}, but no draft PR: {e}")
+    if reason:
+        return line(f"{pushed}, no PR: {reason}")
+    return f"{branch}: {pushed}, opened draft PR"
+
+
+def sweep_worktree(entry):
+    """The lines for one registered worktree; empty if it holds nothing unpublished."""
+    path, head = entry["worktree"], entry.get("HEAD")
+    lines = []
+    if Path(path).is_dir() and "bare" not in entry:
+        # No optional lock: reporting must not rewrite the index.
+        changed = git(path, "--no-optional-locks", "status", "--porcelain",
+                      "--untracked-files=all").splitlines()
+        if changed:
+            names = [x[3:] for x in changed]
+            more = f", +{len(names) - 10} more" if len(names) > 10 else ""
+            lines.append(f"worktree {path} [{age(head)}]: uncommitted files: "
+                         f"{', '.join(names[:10])}{more}")
+    if "detached" in entry:
+        loose = int(git(".", "rev-list", "--count", head, "--not", "--branches", "--remotes"))
+        if loose:
+            lines.append(f"worktree {path} [{age(head)}]: detached, {loose} "
+                         f"commit{'s' * (loose > 1)} on no branch or remote")
+    return lines
+
+
+def sweep(act):
+    """Print what is not yet published; with `act`, publish what safely can be.
+
+    One failing branch or worktree is reported and never stops the rest.
+    """
+    try:
+        git(".", "remote", "get-url", "origin")
+        found = gh("repo", "view", "--json", "owner,name")
+        repo = f"{found['owner']['login']}/{found['name']}"
+    except Refused as e:
+        repo = None
+        print(f"cannot use GitHub, nothing published: {e}")
+    base = MAIN
+    if repo:
+        try:
+            git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
+                "origin", MAIN)
+            base = git(".", "rev-parse", "FETCH_HEAD")
+        except Refused as e:
+            act = False
+            print(f"cannot fetch origin's main, nothing published: {e}")
+    quiet = True
+    refs = git(".", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
+    for entry in refs.splitlines() if repo else ():
+        sha, _, ref = entry.partition(" ")
+        if ref == MAIN:
+            continue
+        try:
+            line = sweep_branch(repo, short(ref), sha, base, act)
+        except (Refused, OSError) as e:
+            line = f"{short(ref)} [{age(sha)}]: not published: {e}"
+        if line:
+            quiet = False
+            print(line, flush=True)
+    for entry in registered():
+        try:
+            lines = sweep_worktree(entry)
+        except (Refused, OSError) as e:
+            lines = [f"worktree {entry['worktree']}: cannot be checked: {e}"]
+        for line in lines:
+            quiet = False
+            print(line)
+    if quiet and repo:
+        print("nothing unpublished")
+
+
 def task_id(value):
     """argparse type: `<key>-T<n>` or `<key>-B<n>`."""
     if not TASK_ID.fullmatch(value):
@@ -786,6 +976,7 @@ def main():
     command = groups.add_parser("push")
     command.add_argument("src")
     command.add_argument("branch", nargs="?")
+    groups.add_parser("sweep").add_argument("--publish", action="store_true")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
     for action in ("create", "remove"):
         command = actions.add_parser(action)
@@ -813,6 +1004,8 @@ def main():
             land(args.id, args.wait)
         elif args.group == "push":
             print("published {} as {}".format(*publish(args.src, args.branch)))
+        elif args.group == "sweep":
+            sweep(args.publish)
         elif args.action == "create":
             print(create(args.id, args.start))
         else:
