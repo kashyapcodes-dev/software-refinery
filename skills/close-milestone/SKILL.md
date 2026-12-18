@@ -123,8 +123,11 @@ PRs can be `not required`; Experiment, sweep and hand-made PRs always need Human
    repair, outside action or a follow-up change).
 4. QA lists anything "not verifiable locally".
 5. Changes requested since plan approval, resolved or not: a `CHANGES:` spec-issue note or spec-log line, or
-   Human's PR review or comment asking for changes (`gh pr view <pr> --json reviews,comments`). While one is
-   newer than the last `APPROVED by Human`, nothing merges.
+   Human's PR review or comment asking for changes. Read, by the repo owner, reviews and comments
+   (`gh pr view <n> --json reviews,comments`) and inline line comments
+   (`gh api repos/{owner}/{repo}/pulls/<n>/comments`) of every stack PR and the replaced milestone draft PR,
+   open or closed. A PR converted back to draft, or a "hold" comment, counts as a request. While one is
+   newer than the last `APPROVED by Human`, nothing merges. Any of it unreadable → `required`.
 6. Unsure about any of the above.
 7. Unreviewed head. R = the sha in both `qa.md` and `review.md`'s `reviewed:`. A head (the single PR's, or
    any stack branch's) is `not required` only if it is exactly the sha this skill pushed there (`pushed.md`)

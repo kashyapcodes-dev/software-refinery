@@ -50,6 +50,11 @@ def test_ac7_requested_changes():
     has(RULE, "`CHANGES:`", "since plan approval", "nothing merges")
 
 
+def test_38_ac7_reads_inline_comments_and_every_pr():
+    has(RULE, "pulls/<n>/comments", "every stack PR", "replaced milestone draft PR",
+        "converted back to draft", "\"hold\" comment", "unreadable")
+
+
 def test_ac8_body_line_and_count():
     has(RULE, "`Approval: required|not required: door <one-way|two-way>; <n> lines counted; "
         "easily reverted <yes|no>; unverified <none|list>; reason <why>; at <head sha>`",
