@@ -16,6 +16,8 @@ Flow: each task merges into the milestone branch `sr/<key>` once its checks pass
 
 Publishing: Never push straight to `main`; every change reaches `main` through a PR. Work branches may be pushed after a clean secret scan (`sr push`, `sr land`, `sr sweep --publish`), so each milestone shows as a draft PR from its first task. Only `sr-release` or a human merges, and whether a merge needs human approval is decided by `close-milestone`, "Approval". "refinery status" sweeps every unpublished branch to a draft PR; to hold one back, see the refinery skill's Status section first.
 
+Publishing: Never push straight to `main`; every change reaches `main` through a PR. Work branches may be pushed after a clean secret scan (`sr push`, `sr land`, `sr sweep --publish`), so each milestone shows as a draft PR from its first task. Only `sr-release` or a human merges, and whether a merge needs human approval is set by the gate policy (#38). "refinery status" sweeps every unpublished branch to a draft PR; to hold one back, see the refinery skill's Status section first.
+
 | Worker | Runtime | Skill |
 |---|---|---|
 | sr-pm | Hermes, Claude Code | write-spec |
