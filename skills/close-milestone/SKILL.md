@@ -123,14 +123,15 @@ PRs can be `not required`; Experiment, sweep and hand-made PRs always need Human
    repair, outside action or a follow-up change).
 4. QA lists anything "not verifiable locally".
 5. Changes requested since plan approval, resolved or not: a `CHANGES:` spec-issue note or spec-log line, or
-   Human's PR review or comment asking for changes. Read, by the repo owner, reviews and comments
-   (`gh pr view <n> --json reviews,comments`) and inline line comments
-   (`gh api repos/{owner}/{repo}/pulls/<n>/comments`) of every stack PR and the replaced milestone draft PR,
-   open or closed. A PR converted back to draft, or a "hold" comment, counts as a request. While one is
-   newer than the last `APPROVED by Human`, nothing merges. Any of it unreadable → `required`.
+   Human's PR review or comment asking for changes. Read, by the repo owner, every page of each list with `gh api --paginate repos/{owner}/{repo}/` plus
+   `pulls/<n>/reviews`, `issues/<n>/comments`, `pulls/<n>/comments` (inline) and `issues/<n>/timeline`,
+   of every stack PR and the replaced
+   milestone draft PR, open or closed. A ConvertToDraftEvent by the owner, or a "hold" comment, counts as
+   a request. While one is newer than the last `APPROVED by Human`, nothing merges. Any page or list
+   unreadable or cut off → `required`.
 6. Unsure about any of the above.
 7. Unreviewed head. R = the sha in both `qa.md` and `review.md`'s `reviewed:`. A head (the single PR's, or
-   any stack branch's) is `not required` only if it is exactly the sha this skill pushed there (`pushed.md`)
+   any stack branch's) is `not required` only if it is exactly the sha this skill pushed there (its latest `pushed.md` entry for that branch)
    and, for the single PR or the top head, `git diff --name-only R <head>` lists only the close docs:
    `docs/devlog/`, CHANGELOG, the repo's spec file.
 

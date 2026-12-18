@@ -51,8 +51,13 @@ def test_ac7_requested_changes():
 
 
 def test_38_ac7_reads_inline_comments_and_every_pr():
-    has(RULE, "pulls/<n>/comments", "every stack PR", "replaced milestone draft PR",
-        "converted back to draft", "\"hold\" comment", "unreadable")
+    has(RULE, "every page of each list with `gh api --paginate repos/{owner}/{repo}/`",
+        "`pulls/<n>/reviews`", "`issues/<n>/comments`", "`pulls/<n>/comments` (inline)", "`issues/<n>/timeline`",
+        "ConvertToDraftEvent by the owner", "every stack PR", "replaced", "\"hold\" comment", "unreadable or cut off")
+
+
+def test_38_pushed_md_latest_entry_per_branch():
+    has(RULE, "latest `pushed.md` entry for that branch")
 
 
 def test_ac8_body_line_and_count():
