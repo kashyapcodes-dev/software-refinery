@@ -234,3 +234,34 @@ def test_report_with_no_rows_is_valid_and_inconclusive():
 
 def test_report_path_constant():
     assert ge.REPORT_PATH == Path("docs/experiments/githits.md")
+# --- #45-T6: the curated tasks file (AC-1, AC-9) ---
+TASKS_FILE = Path(__file__).resolve().parent.parent / "experiments" / "githits-tasks.json"
+
+
+def curated():
+    return json.loads(TASKS_FILE.read_text())["tasks"]
+
+
+def test_ac1_main_set_is_10_to_15_with_base_and_acs():
+    main = [t for t in curated() if not t.get("sanity")]
+    assert 10 <= len(main) <= 15
+    for t in main:
+        assert len(t["base"]) == 40 and t["acs"], t["id"]
+
+
+def test_ac1_sanity_tasks_at_most_3_and_separate():
+    sanity = [t for t in curated() if t.get("sanity")]
+    assert len(sanity) <= 3
+
+
+def test_ac1_ids_unique_and_fields_present():
+    ts = curated()
+    assert len({t["id"] for t in ts}) == len(ts)
+    ge.load_tasks(TASKS_FILE)  # required fields
+
+
+def test_ac9_curated_file_passes_guards_and_plans_within_cap():
+    cells = ge.plan(ge.load_tasks(TASKS_FILE))
+    assert len(cells) <= 72
+    for t in curated():
+        assert ge.PUBLIC_REPO_RE.match(t["repo"]) and not ge.SECRET_RE.search(json.dumps(t))

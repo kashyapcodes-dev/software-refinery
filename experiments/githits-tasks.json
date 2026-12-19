@@ -1,0 +1,237 @@
+{
+  "runs": 3,
+  "note": "12 replayed refinery tasks from nyc-hotels-pipeline (public). No UpstreamBench sanity tasks included. Prompts and tasks leave the machine (model and GitHits). test_paths are copied from tests_from into the worktree before the check.",
+  "tasks": [
+    {
+      "id": "nyc-3-T2",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "a6455167b4eae68c525ebc4bbfe34e9f09d3ea8b",
+      "solution": "037466622d0a010eb078cf64d95b700ecd9d0cf4",
+      "prompt": "feat(review-ui): add hotel inventory facts and definitions\n\nNew `store/inventory_repo.py`: `read_hotels(conn) -> list[HotelFacts]`, SELECT only, every hotel: id, name, batch, status, last updated (latest of hotel and claim updated_at), claim states per (entity_type, entity_id, attribute), ever-had claim/verification/gate decision, non-rejected room_types and nearby_places ids, published summary, review aspects, open review items by reason (status open, has hotel_id), expired accepted claims, agent cost. New pure `review_ui/inventory.py`: best state (accepted > verified > conflicted > insufficient > pending > none, live = `claim_query.LIVE` meaning), funnel stage (deepest reached; published = current status; count is stage >= i), `Filter(batch, status, attr, state, q, cohort)` and `matching(facts, filter)` (empty = ignored; unknown value matches nothing; batch `_none` = no batch; cohort claims|verified|decided|no_rooms|no_places|no_summary, `no_*` published only; attr+state together, hotel attributes), `overview(facts, batch)` with every number, each hotel count paired with its Filter; attributes and required flag from `evidence.field_policies` (`hotel`, `room_type`, `nearby_place`). Zero denominator = None. Tests in `tests/test_inventory.py`: state precedence, only-retired claims = none, funnel never grows, rows/statuses sum to total, rejected room excluded, empty database.\n\nAcceptance criteria:\nAC-2: The overview shows the funnel with, per stage, the hotel count, % of loaded and drop from the previous stage. No stage is larger than the one before it.\nAC-3: Next to the funnel, the overview shows the number of hotels in each current status; the numbers add up to total hotels.\nAC-4: The overview shows a hotel attribute table: one row per hotel attribute, one column per best state (including `none`), each cell a hotel count. Every row adds up to total hotels. Required attributes are marked.\nAC-5: The overview shows one such table for room attributes and one for place attributes, counting rooms and places, each with the number of hotels that have at least one.\nAC-7: Given the batch filter, when a seed batch is chosen, then every number and table on the overview covers only that batch. The default covers all hotels; hotels without a batch are included there and can be selected on their own.",
+      "acs": [
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-5",
+        "AC-7"
+      ],
+      "test_paths": [
+        "tests/test_inventory.py",
+        "tests/test_imports.py"
+      ],
+      "tests_from": "037466622d0a010eb078cf64d95b700ecd9d0cf4",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_inventory.py tests/test_imports.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T4",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "037466622d0a010eb078cf64d95b700ecd9d0cf4",
+      "solution": "81d2e3290f1c2dd6be06947afd13b011bf9b169b",
+      "prompt": "feat(review-ui): hotel list with filters\n\n`GET /hotels?batch&status&attr&state&q&cohort` in `review_ui/app.py`, template `hotels.html`: name, batch, status, accepted attributes n of total, open review items, last updated; GET filter form keeping `cohort`; no pagination; `q` = casefolded name substring. \"Hotels\" nav link in `base.html`. Same read-only transaction as above. Tests `tests/test_admin_list.py`: columns, each filter and combinations, unknown value gives empty list, no `method=\"post\"`, database unchanged.\n\nAcceptance criteria:\nAC-10: There is a list of all hotels showing name, batch, status, accepted attributes (n of total), open review items and last updated.\nAC-11: The list filters by status, batch, attribute + best state, and name text; filters combine.",
+      "acs": [
+        "AC-10",
+        "AC-11"
+      ],
+      "test_paths": [
+        "tests/test_admin_list.py",
+        "tests/test_inventory.py"
+      ],
+      "tests_from": "81d2e3290f1c2dd6be06947afd13b011bf9b169b",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_admin_list.py tests/test_inventory.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T3",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "81d2e3290f1c2dd6be06947afd13b011bf9b169b",
+      "solution": "422b04bc2be562d2863844eb788237e6b051289b",
+      "prompt": "feat(review-ui): database overview on /dashboard\n\nMove current `dashboard.html` and its handler to `GET /dashboard/batches` (`batches.html`, content unchanged plus back link; `dashboard.py`, `charts.py` untouched). New `dashboard.html` on `GET /dashboard?batch=`: batch select (GET form; all, each batch, no batch), headlines, funnel with % of loaded and drop, status counts beside it, hotel attribute table (required marked), room and place tables with hotels-with-at-least-one, published-summary and aspect counts, open items by reason. No hotel names on it. Total cost with no batch = all agent runs (note the part tied to no hotel); a batch = its hotels' runs. Hotel counts in headlines, funnel, status and hotel attribute table link to `/hotels?...` with the same Filter, keeping the batch. Read in one REPEATABLE READ, read-only transaction (connection options). Point `tests/test_scale_dashboard.py` page tests and the single `client.get(\"/dashboard\")` in `tests/e2e/scenarios/23_scale_replay.py` at `/dashboard/batches` (that line only). Update the `/dashboard` lines in `docs/plan/00-architecture.md`. Tests `tests/test_admin_overview.py`: follow every hotel-count link for all, each batch, `_none`, row count = number (AC-12); empty database shows 0 / \"\u2013\"; sub-page content.\n\nAcceptance criteria:\nAC-1: Given a database with hotels, when `/dashboard` is opened, then it shows: total hotels; published count and %; hotels in needs review; open review items; average accepted attributes per published hotel (out of all hotel attributes); published hotels with no rooms, with no places and with no published summary (three numbers); accepted claims past their expiry; total agent cost; total cost divided by published hotels.\nAC-2: The overview shows the funnel with, per stage, the hotel count, % of loaded and drop from the previous stage. No stage is larger than the one before it.\nAC-3: Next to the funnel, the overview shows the number of hotels in each current status; the numbers add up to total hotels.\nAC-4: The overview shows a hotel attribute table: one row per hotel attribute, one column per best state (including `none`), each cell a hotel count. Every row adds up to total hotels. Required attributes are marked.\nAC-5: The overview shows one such table for room attributes and one for place attributes, counting rooms and places, each with the number of hotels that have at least one.\nAC-6: The overview shows how many hotels have a published summary and how many have review aspects, and open review items by reason.\nAC-7: Given the batch filter, when a seed batch is chosen, then every number and table on the overview covers only that batch. The default covers all hotels; hotels without a batch are included there and can be selected on their own.\nAC-8: The existing per-batch charts and their tables remain available on a sub-page linked from `/dashboard`, with the same content as before.\nAC-9: Given an empty database, the overview loads and shows zeros or \"\u2013\", with no error.\nAC-12: Clicking a hotel count in the headlines, funnel, status breakdown or hotel attribute table opens the list filtered so that its row count equals the clicked number, keeping the active batch.",
+      "acs": [
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-5",
+        "AC-6",
+        "AC-7",
+        "AC-8",
+        "AC-9",
+        "AC-12"
+      ],
+      "test_paths": [
+        "tests/test_admin_overview.py",
+        "tests/test_scale_dashboard.py"
+      ],
+      "tests_from": "422b04bc2be562d2863844eb788237e6b051289b",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_admin_overview.py tests/test_scale_dashboard.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T5",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "422b04bc2be562d2863844eb788237e6b051289b",
+      "solution": "42b3bd46ba4a1117dbe694104a1dde81d48a588b",
+      "prompt": "feat(review-ui): hotel evidence page\n\n`read_hotel(conn, hotel_id) -> HotelEvidence | None` in `store/inventory_repo.py`, reusing `claim_query`, `check_query`, `SummaryRepo.published`, `AspectRepo.for_hotel`. `GET /hotels/{id}` (str; non-UUID or unknown = 404), `hotel.html`: hotel attributes with best state and accepted value; all claims grouped by entity and attribute incl. superseded/rejected and rejected rooms/places (labelled), with value, status, source URL, excerpt, each check's verdict and rationale; gate decision history; rooms; places; summary; aspects; open items linking `/items/{id}`; total cost. Every empty section says so. Autoescape only; link only http/https URLs (`rel=\"noopener noreferrer\"`). Link list names to the page. Tests `tests/test_admin_hotel.py`: retired claims shown, `<script>` in value/excerpt/summary escaped, `javascript:` URL not linked, empty sections, 404, database unchanged.\n\nAcceptance criteria:\nAC-13: Clicking a hotel in the list opens its page, showing each hotel attribute with its best state and accepted value (if any).\nAC-14: The hotel page shows every claim per attribute, including superseded and rejected ones, with value, status, source URL, evidence excerpt and each verification's verdict and rationale.\nAC-15: The hotel page shows gate decision history, rooms, places, the summary, review aspects, links to its open review items, and its total agent cost. A section with no data says so.\nAC-16: An unknown hotel id returns 404.",
+      "acs": [
+        "AC-13",
+        "AC-14",
+        "AC-15",
+        "AC-16"
+      ],
+      "test_paths": [
+        "tests/test_admin_hotel.py",
+        "tests/test_admin_list.py"
+      ],
+      "tests_from": "42b3bd46ba4a1117dbe694104a1dde81d48a588b",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_admin_hotel.py tests/test_admin_list.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T6",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "42b3bd46ba4a1117dbe694104a1dde81d48a588b",
+      "solution": "cf52848e95a4c1bb4b7bf7244069cca64737abc6",
+      "prompt": "feat(review-ui): linked segmented bar charts\n\nfeat(review-ui): linked segmented bar charts\n\nAcceptance criteria:\nAC-18: Given `/dashboard`, then next to the funnel table there are funnel bars (one per stage, length proportional to the hotel count), next to the status table a single bar split by status, and above each of the three best-state tables one stacked bar per attribute split by best state. Each is inline SVG with `<title>` and `<desc>`, has its table as the text equivalent, and each segment with a nonzero count links to the same filtered list URL as the matching table cell, so the segment's number equals the list's row count (AC-12 holds). Zero data draws \"no data yet\", no error.\nAC-21: Given `/dashboard/batches`, then \"Human claims per published hotel\" is replaced by a bar per batch split into first-pass published hotels and published hotels that needed a human claim (100% bar, published count in the row label); claims per published hotel stays in the table. Batches with no published hotel are left out, not zero.\nAC-22: Given `/dashboard/batches`, then \"Verification outcomes per field\" shows, per field, a 100% stacked bar of supports / contradicts / inconclusive, rows sorted by combined contradicts + inconclusive share (highest first), with the verification count in each row label; the table keeps raw counts.\nAC-24: Given `/dashboard/batches`, then each section has a visible one-line \"what this shows\" under its heading, and every chart keeps `<title>`, `<desc>` and its table.",
+      "acs": [
+        "AC-18",
+        "AC-21",
+        "AC-22",
+        "AC-24"
+      ],
+      "test_paths": [
+        "tests/test_charts_bars.py"
+      ],
+      "tests_from": "cf52848e95a4c1bb4b7bf7244069cca64737abc6",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_charts_bars.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T7",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "cf52848e95a4c1bb4b7bf7244069cca64737abc6",
+      "solution": "b488451e3d8e53ed97cad61e8bec3a93745547f1",
+      "prompt": "feat(review-ui): title tooltips and best-state help\n\nfeat(review-ui): title tooltips and best-state help\n\nAcceptance criteria:\nAC-17: Given `/dashboard`, `/hotels` or a hotel page, when the HTML is read, then every headline label, funnel column header, status name, attribute row label, best-state column header, list column header and hotel-page stat/column header carries a non-empty `title` attribute saying in plain words what it counts and how; a count link's title says which list it opens. No JavaScript is needed.\nAC-20: Given any \"by best state\" table (overview, and the best-state column on a hotel page), then a visible help line near it states: \"For each hotel and attribute, the single best status among its live claims, ranked accepted > verified > conflicted > insufficient > pending; none if it has no live claim\", and each state column header's `title` gives that state's meaning.",
+      "acs": [
+        "AC-17",
+        "AC-20"
+      ],
+      "test_paths": [
+        "tests/test_admin_tooltips.py"
+      ],
+      "tests_from": "b488451e3d8e53ed97cad61e8bec3a93745547f1",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_admin_tooltips.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T8",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "b488451e3d8e53ed97cad61e8bec3a93745547f1",
+      "solution": "900ad2c45a1032aeefa1cc0cba3adbafb8d05888",
+      "prompt": "feat(review-ui): funnel, status and best-state bars on overview\n\nfeat(review-ui): funnel, status and best-state bars on overview\n\nAcceptance criteria:\nAC-18: Given `/dashboard`, then next to the funnel table there are funnel bars (one per stage, length proportional to the hotel count), next to the status table a single bar split by status, and above each of the three best-state tables one stacked bar per attribute split by best state. Each is inline SVG with `<title>` and `<desc>`, has its table as the text equivalent, and each segment with a nonzero count links to the same filtered list URL as the matching table cell, so the segment's number equals the list's row count (AC-12 holds). Zero data draws \"no data yet\", no error.\nAC-19: Given the batch filter on `/dashboard`, when a batch or \"no batch\" is chosen, then charts and tooltips cover only that batch and every chart number equals its table cell. The filter itself is unchanged (AC-7).",
+      "acs": [
+        "AC-18",
+        "AC-19"
+      ],
+      "test_paths": [
+        "tests/test_admin_graphs.py"
+      ],
+      "tests_from": "900ad2c45a1032aeefa1cc0cba3adbafb8d05888",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_admin_graphs.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T9",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "900ad2c45a1032aeefa1cc0cba3adbafb8d05888",
+      "solution": "e4169e5ef7b698882ee427a0e28df14a624a0779",
+      "prompt": "feat(review-ui): first-pass bars and sorted verification bars on batches\n\nfeat(review-ui): first-pass bars and sorted verification bars on batches\n\nAcceptance criteria:\nAC-21: Given `/dashboard/batches`, then \"Human claims per published hotel\" is replaced by a bar per batch split into first-pass published hotels and published hotels that needed a human claim (100% bar, published count in the row label); claims per published hotel stays in the table. Batches with no published hotel are left out, not zero.\nAC-22: Given `/dashboard/batches`, then \"Verification outcomes per field\" shows, per field, a 100% stacked bar of supports / contradicts / inconclusive, rows sorted by combined contradicts + inconclusive share (highest first), with the verification count in each row label; the table keeps raw counts.\nAC-24: Given `/dashboard/batches`, then each section has a visible one-line \"what this shows\" under its heading, and every chart keeps `<title>`, `<desc>` and its table.",
+      "acs": [
+        "AC-21",
+        "AC-22",
+        "AC-24"
+      ],
+      "test_paths": [
+        "tests/test_batches_charts.py"
+      ],
+      "tests_from": "e4169e5ef7b698882ee427a0e28df14a624a0779",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_batches_charts.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-3-T10",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "e4169e5ef7b698882ee427a0e28df14a624a0779",
+      "solution": "b41070ce93c3deb311ad7935991a834174020f38",
+      "prompt": "feat(review-ui): eval suites table on batches page\n\nfeat(review-ui): eval suites table on batches page\n\nAcceptance criteria:\nAC-23: Given `/dashboard/batches`, then \"Current eval pass rates\" is replaced by an \"Eval suites\" table: per suite cases passed of cases, threshold, run mode (replay or live). With no results file it says \"no eval results recorded\". No pass-rate chart.",
+      "acs": [
+        "AC-23"
+      ],
+      "test_paths": [
+        "tests/test_eval_suites_table.py"
+      ],
+      "tests_from": "b41070ce93c3deb311ad7935991a834174020f38",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_eval_suites_table.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-4-T1",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "09afde9047a4f062f80e09292135e49e5e9a58e6",
+      "solution": "6eb68936006567cd4f85036c10227f3ccfac535a",
+      "prompt": "fix(store): recover dead log database sessions\n\n- Add tracked `.sr-checks`, three lines: `make bootstrap`; `env -u TEST_DATABASE_URL make check`; `env -u TEST_DATABASE_URL -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN NYCHOTELS_ENV_FILE= uv run hotels eval run`.\n- `recover(conn)` in `src/nychotels/store/db.py`: no-op unless `conn.invalidated`; else rollback and restore the isolation level.\n- Call it on the shared log connection in the catch-all handlers of `Worker._run`, `Orchestrator._traced` and both in `pipeline/refresh.py`.\n- Tests: `tests/test_db_recover.py` (reconnects; a write is visible to another session; healthy connection keeps its pid); dropped log connection over 2 hotels in `tests/test_orchestrator.py` (failed task recorded under retry rules, others succeed on attempt 1, no PendingRollbackError); one refresh case in `tests/test_refresh.py`.\n\nAcceptance criteria:\nAC-1: Given a run over at least 2 hotels, when the run's log database session is terminated during one hotel's work, then at most that hotel is reported failed, every other hotel's tasks succeed on the first attempt, and no later failure is a `PendingRollbackError`.\nAC-2: Given a task that fails because the log session died, when the worker handles the failure, then the task is recorded as failed under the existing retry rules and the next database use of that log connection succeeds.\nAC-3: Given a recovered log connection, when it writes, then the write is visible to other sessions at once (same isolation level as before the drop).\nAC-4: Given a healthy log connection, when an unrelated error is handled, then the connection keeps the same server session.\nAC-10: Given the branch, when `make check` and `uv run hotels eval run` run with no API key, then both pass, including ported tests for recovery, the copy helper and the dropped log connection.",
+      "acs": [
+        "AC-1",
+        "AC-2",
+        "AC-3",
+        "AC-4",
+        "AC-10"
+      ],
+      "test_paths": [
+        "tests/test_db_recover.py",
+        "tests/test_orchestrator.py",
+        "tests/test_refresh.py"
+      ],
+      "tests_from": "6eb68936006567cd4f85036c10227f3ccfac535a",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_db_recover.py tests/test_orchestrator.py tests/test_refresh.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-4-T2",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "6eb68936006567cd4f85036c10227f3ccfac535a",
+      "solution": "049e129465207fb372ee3a3efbed0c993c53151f",
+      "prompt": "test(e2e): wait for Postgres and name blockers in dev-db copies\n\n- Add `tests/e2e/devcopy.py`: `wait_until_ready(admin, timeout_s=60)`, `copy_database(admin, source, target)` raising `DevCopyError` (source name; each blocker's pid, application name, state), `copy_dev_database(suffix)` refusing suffixes not ending `_live_e2e` before touching any database.\n- Scenarios 15, 16: use `copy_dev_database`; fail, never skip.\n- `tests/e2e/recording.py` `scenario_db`: wait before its first query; copy the frozen base with `copy_database`; recorded names unchanged.\n- Tests in `tests/test_devcopy.py` against a stand-in source database only, including `scenario_db` in record mode (temp recordings dir) with a busy source.\n\nAcceptance criteria:\nAC-5: Given a copy name that does not end in `_live_e2e`, when a copy is requested from the copy helper (`tests/e2e/devcopy.py`), then it is refused and no database is dropped or created.\nAC-6: Given a source database with no other sessions, when the helper copies it, then the copy holds the source's data, replacing any earlier copy of that name. Given another session on the source, then the error names the source database and each such session's pid, application name and state.\nAC-7: Given a Postgres that is starting up, recovering or refusing connections, when a copy starts, then it retries for up to 60 s before failing. Any other connection error (for example, unknown database) is raised without retrying.\nAC-8: Given another session on the source database, when scenario 15 or 16 starts, or scenario 13, 14, 17 or 18 builds its frozen base from it, then the scenario fails (not skips) with the AC-6 message, before any paid step. These copies also wait as in AC-7.\nAC-10: Given the branch, when `make check` and `uv run hotels eval run` run with no API key, then both pass, including ported tests for recovery, the copy helper and the dropped log connection.",
+      "acs": [
+        "AC-5",
+        "AC-6",
+        "AC-7",
+        "AC-8",
+        "AC-10"
+      ],
+      "test_paths": [
+        "tests/test_devcopy.py"
+      ],
+      "tests_from": "049e129465207fb372ee3a3efbed0c993c53151f",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_devcopy.py",
+      "sanity": false
+    },
+    {
+      "id": "nyc-4-T3",
+      "repo": "https://github.com/kashyapcodes-dev/nyc-hotels-pipeline",
+      "base": "049e129465207fb372ee3a3efbed0c993c53151f",
+      "solution": "46ae1742fdefb16ce0378642aa1c96d3a8ece0cc",
+      "prompt": "test(e2e): pick only published seed hotels in scenarios 13 and 14\n\n- `published_seed_slugs(conn)` in `tests/e2e/scenario_registry.py` (published and `seed_batch = 'seed20'`, slug order).\n- Scenarios 13 and 14 take its first `N_HOTELS`, one run per hotel; 14 fails if none. Assertions unchanged.\n- Test in `tests/test_seed_picks.py` (published non-seed and unpublished seed hotels excluded).\n\nAcceptance criteria:\nAC-9: Given scenario 13 or 14, when it selects hotels, then it works only published seed-batch (`seed20`) hotels, one hotel per run, within the existing 3-hotel cap.\nAC-10: Given the branch, when `make check` and `uv run hotels eval run` run with no API key, then both pass, including ported tests for recovery, the copy helper and the dropped log connection.",
+      "acs": [
+        "AC-9",
+        "AC-10"
+      ],
+      "test_paths": [
+        "tests/test_seed_picks.py"
+      ],
+      "tests_from": "46ae1742fdefb16ce0378642aa1c96d3a8ece0cc",
+      "check": "test -d data/reference/nta || uv run python -I data/reference/vendor.py; uv run pytest -q tests/test_seed_picks.py",
+      "sanity": false
+    }
+  ]
+}
