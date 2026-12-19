@@ -83,7 +83,7 @@ class TestSweep(LandCase):
     def test_ac7_milestone_branch_body_refs_the_issue(self):
         self.branch("sr/24")
         self.publish()
-        assert [p["body"] for p in self.prs()] == ["Refs #24"]
+        assert [p["body"] for p in self.prs()] == ["Refs #24\n\nApproval: required (draft, not reviewed or QA'd yet)"]
 
     def test_ac6_report_mode_pushes_nothing(self):
         self.branch("topic")
