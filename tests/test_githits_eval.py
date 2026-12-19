@@ -99,8 +99,18 @@ def test_ac11_dry_run_lists_plan_no_subprocess_no_writes(tmp_path, monkeypatch, 
     assert sorted(x.name for x in tmp_path.iterdir()) == before
 
 
-def test_main_without_dry_run_not_implemented_yet(tmp_path):
-    assert ge.main(["--tasks", str(write(tmp_path, n=1))]) != 0
+def test_main_real_run_calls_run_experiment(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake(tasks, cells, **kw):
+        seen["n"] = len(cells)
+        return [], "cap"
+
+    monkeypatch.setattr(ge, "run_experiment", fake)
+    monkeypatch.setattr(ge, "probe_transport", lambda: {"transport": "hosted", "server": {}, "summary": "ok"})
+    monkeypatch.chdir(tmp_path)
+    assert ge.main(["--tasks", str(write(tmp_path, n=1))]) == 1  # partial run exits nonzero
+    assert seen["n"] == 6
 
 
 # ---- T2: verdict, stats, report (AC-7, AC-8, AC-9) ----
@@ -456,3 +466,118 @@ def test_ac2_transport_flows_into_ledger_and_report(env):
     rep = ge.build_report([row], {"tasks": [env[0]]}, version="1", model="m", date="d",
                           transport=r["transport"])
     assert "Transport: stdio" in rep
+
+
+# ---- T4: stop rules, ledger, resume (AC-4, AC-6) ----
+def make_env(env, body):
+    """Replace the fake claude with `body` (python source printing/exiting)."""
+    t, repo, log, tmp = env
+    f = tmp / "bin" / "claude"
+    f.write_text("#!/usr/bin/env python3\nimport json, os, sys\n"
+                 "open(os.environ['FAKE_LOG'], 'a').write('x\\n')\n" + body)
+    return t
+
+
+def ok_body(cost):
+    return ("print(json.dumps({'is_error': False, 'total_cost_usd': %s, 'usage': {'input_tokens': 1,"
+            " 'output_tokens': 1, 'cache_read_input_tokens': 1, 'cache_creation_input_tokens': 1}}))\n" % cost)
+
+
+def go(env, n_runs=3, **kw):
+    t, repo, log, tmp = env
+    tasks = {"runs": n_runs, "tasks": [t]}
+    cells = [{"task": t["id"], "arm": a, "run": r} for r in range(1, n_runs + 1) for a in ge.ARMS]
+    rep = tmp / "report.md"
+    rows, reason = ge.run_experiment(tasks, cells, ledger=tmp / "runs.jsonl", workdir=tmp / "work",
+                                     report=rep, langfuse=tmp / "none.py", **kw)
+    return rows, reason, rep
+
+
+def ledger(env):
+    p = env[3] / "runs.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_ac4_ac6_full_run_ok_not_partial(env):
+    make_env(env, ok_body(0.25))
+    rows, reason, rep = go(env)
+    assert reason is None and len(rows) == 6 and len(calls_n(env)) == 6
+    assert "PARTIAL" not in rep.read_text()
+
+
+def calls_n(env):
+    return env[2].read_text().splitlines() if env[2].exists() else []
+
+
+@pytest.mark.parametrize("text", ["HTTP 429 Too Many Requests", "error: RATE_LIMITED",
+                                  "Please upgrade your plan to continue", "This requires a paid plan"])
+def test_ac6_rate_limit_or_upgrade_stops_all_keeps_rows_no_retry(env, text):
+    make_env(env, "n = len(open(os.environ['FAKE_LOG']).read().splitlines())\n"
+                  "if n >= 3:\n    print(%r, file=sys.stderr); sys.exit(1)\n" % text + ok_body(0.25))
+    rows, reason, rep = go(env)
+    assert reason and "limit" in reason.lower()
+    assert len(calls_n(env)) == 3  # stopped on the third call, no retry, no 4th
+    assert len(ledger(env)) == 3  # rows so far (incl. the stopped run) kept
+    assert "PARTIAL" in rep.read_text() and reason in rep.read_text()
+
+
+def test_ac6_per_run_limit_aborts_only_that_run(env):
+    make_env(env, "n = len(open(os.environ['FAKE_LOG']).read().splitlines())\n"
+                  "cost = 2.0 if n == 2 else 0.25\n"
+                  "print(json.dumps({'is_error': False, 'total_cost_usd': cost, 'usage': {'input_tokens': 1,"
+                  " 'output_tokens': 1, 'cache_read_input_tokens': 1, 'cache_creation_input_tokens': 1}}))\n")
+    rows, reason, rep = go(env)
+    assert reason is None and len(rows) == 6  # others continue
+    assert rows[1]["aborted_reason"] and "2.00" in rows[1]["aborted_reason"]
+    assert all(r["aborted_reason"] is None for i, r in enumerate(rows) if i != 1)
+
+
+def test_ac6_cumulative_ceiling_stops_all(env):
+    make_env(env, ok_body(1.9))
+    rows, reason, rep = go(env, total_ceiling=5.0)
+    assert reason and "5" in reason  # 3 runs = 5.7 >= 5.0
+    assert len(ledger(env)) == 3 and len(calls_n(env)) == 3
+    assert "PARTIAL" in rep.read_text()
+
+
+def test_ac6_default_ceiling_is_75(env):
+    assert ge.TOTAL_CEILING_USD == 75 and ge.RUN_LIMIT_USD == 2.0
+
+
+def test_ac6_missing_cost_stops_not_zero(env):
+    make_env(env, "print(json.dumps({'is_error': False, 'usage': {'input_tokens': 1}}))\n")
+    rows, reason, rep = go(env)
+    assert reason and "cost" in reason.lower()
+    assert len(calls_n(env)) == 1 and len(ledger(env)) == 1
+    assert ledger(env)[0]["cost_usd"] is None
+
+
+def test_ac4_resume_skips_finished_cells_no_duplicates(env):
+    make_env(env, ok_body(0.25))
+    t, repo, log, tmp = env
+    first = go(env, total_ceiling=0.6)  # stops after 3 runs (0.75 >= 0.6)
+    assert first[1] and len(ledger(env)) == 3
+    rows, reason, rep = go(env)
+    assert reason is None and len(rows) == 6
+    keys = [(r["task"], r["arm"], r["run"]) for r in ledger(env)]
+    assert len(keys) == len(set(keys)) == 6
+    assert len(calls_n(env)) == 6  # only 3 new calls
+    rows2, _, _ = go(env)
+    assert len(calls_n(env)) == 6 and len(ledger(env)) == 6  # complete: nothing reruns
+
+
+def test_ac6_resume_counts_prior_spend_toward_ceiling(env):
+    make_env(env, ok_body(1.0))
+    go(env, total_ceiling=100)
+    assert len(ledger(env)) == 6
+    ge.append_row(env[3] / "runs.jsonl", {**ledger(env)[0], "run": 9, "cost_usd": 80.0})
+    rows, reason, rep = go(env)
+    assert reason and "75" in reason and len(calls_n(env)) == 6
+
+
+def test_ac4_never_exceeds_72_runs(env):
+    t, repo, log, tmp = env
+    tasks = {"runs": 3, "tasks": [t]}
+    cells = [{"task": t["id"], "arm": "baseline", "run": r} for r in range(1, 80)]
+    with pytest.raises(ge.PlanError):
+        ge.run_experiment(tasks, cells, ledger=tmp / "runs.jsonl", workdir=tmp / "w", report=tmp / "r.md")

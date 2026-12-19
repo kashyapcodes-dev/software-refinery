@@ -81,6 +81,11 @@ def plan(tasks):
 
 MODEL = "claude-sonnet-5-5"  # pinned for both arms (AC-3)
 RUN_BUDGET_USD = "2.00"
+RUN_LIMIT_USD = 2.0  # one run reaching this is aborted/flagged; the rest continue (AC-6)
+TOTAL_CEILING_USD = 75  # cumulative spend reaching this stops the whole experiment (AC-6)
+LEDGER_PATH = Path(".refinery/45/replay/runs.jsonl")
+WORKDIR = Path(".refinery/45/replay/work")
+LIMIT_RE = re.compile(r"\b429\b|RATE_LIMITED|rate[ _-]?limit|upgrade (your |to )|paid plan|usage limit", re.I)
 LANGFUSE = Path.home() / ".claude/skills/langfuse/langfuse.py"
 HOSTED_GITHITS = {"type": "http", "url": "https://mcp.githits.com"}
 WORKER = Path(__file__).resolve().parent.parent / "workers/sr-coder/worker.md"
@@ -136,7 +141,7 @@ def parse_cli(stdout):
     return {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
             "cache_read_tokens": u.get("cache_read_input_tokens", 0),
             "cache_write_tokens": u.get("cache_creation_input_tokens", 0),
-            "cost_usd": d.get("total_cost_usd", 0.0), "is_error": bool(d.get("is_error"))}
+            "cost_usd": d.get("total_cost_usd"), "is_error": bool(d.get("is_error"))}
 
 
 def langfuse_usage(session_id, script=None):
@@ -194,11 +199,17 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
         try:
             usage = parse_cli(p.stdout)
         except ValueError:
-            usage = {k: 0 for k in TOKEN_FIELDS} | {"cost_usd": 0.0, "is_error": True}
+            usage = {k: 0 for k in TOKEN_FIELDS} | {"cost_usd": None, "is_error": True}
         if usage.pop("is_error") or p.returncode:
             row["aborted_reason"] = f"claude exit {p.returncode}"
+        hit = LIMIT_RE.search(f"{p.stdout}\n{p.stderr}")
+        if hit:
+            row["stop_reason"] = f"rate limit or upgrade prompt from claude ({hit.group(0).strip()!r})"
+            row["aborted_reason"] = row["stop_reason"]
         lf = langfuse_usage(sid, langfuse)
         row |= lf or usage
+        if (row["cost_usd"] or 0) >= RUN_LIMIT_USD:
+            row["aborted_reason"] = f"per-run limit ${RUN_LIMIT_USD:.2f} reached"
         row["source"] = "langfuse" if lf else "cli"
         chk = subprocess.run(task["check"], shell=True, cwd=wt, capture_output=True, text=True)
         row["ac_pass"] = chk.returncode == 0
@@ -286,6 +297,70 @@ def probe_transport(*, hosted_check=check_hosted, stdio_check=check_stdio, env=N
     return {"transport": None, "server": None, "summary": "; ".join(notes) + "; no transport usable"}
 
 
+def read_ledger(path):
+    """Rows of the JSONL ledger (empty when absent); unreadable lines are skipped."""
+    path = Path(path)
+    rows = []
+    for line in path.read_text().splitlines() if path.exists() else []:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
+
+
+def stop_reason(row, spent, ceiling):
+    """Why the whole experiment must stop after `row` (None to continue).
+
+    A missing cost stops rather than counting as zero, so spend can never be under-counted.
+    """
+    if row.get("stop_reason"):
+        return row["stop_reason"]
+    if row.get("cost_usd") is None:
+        return f"cost missing for {row['task']} {row['arm']} run {row['run']}; cannot enforce the spend ceiling"
+    if spent >= ceiling:
+        return f"cumulative spend ${spent:.2f} reached the ${ceiling:g} ceiling"
+    return None
+
+
+def run_experiment(tasks, cells, *, ledger=LEDGER_PATH, workdir=WORKDIR, report=REPORT_PATH,
+                   total_ceiling=TOTAL_CEILING_USD, claude="claude", githits_server=None,
+                   langfuse=None, transport="hosted", version="unknown", date=None):
+    """Run the planned cells, resuming from the ledger. Returns (rows, partial_reason).
+
+    Finished cells (already in the ledger) are skipped, so a rerun never duplicates. Stops all
+    runs on a rate-limit/upgrade response, missing cost or cumulative spend >= ceiling; never
+    retries; keeps every row; always rewrites the report (PARTIAL when stopped).
+    """
+    if len(cells) > MAX_RUNS:
+        raise PlanError(f"{len(cells)} runs exceeds the cap of {MAX_RUNS}")
+    by_id = {t["id"]: t for t in tasks["tasks"]}
+    rows = read_ledger(ledger)
+    spent = sum(r.get("cost_usd") or 0 for r in rows)
+    done = {(r["task"], r["arm"], r["run"]) for r in rows}
+    reason = (f"cumulative spend ${spent:.2f} reached the ${total_ceiling:g} ceiling"
+              if spent >= total_ceiling else None)
+    for c in cells if not reason else ():
+        if (c["task"], c["arm"], c["run"]) in done:
+            continue
+        try:
+            row = execute(by_id[c["task"]], c["arm"], c["run"], ledger=ledger, workdir=workdir, claude=claude,
+                          githits_server=githits_server, langfuse=langfuse, transport=transport)
+        except RuntimeError as e:
+            reason = f"harness error: {e}"
+            break
+        rows.append(row)
+        spent += row.get("cost_usd") or 0
+        reason = stop_reason(row, spent, total_ceiling)
+        if reason:
+            break
+    text = build_report(rows, tasks, version=version, model=MODEL, date=date or time.strftime("%Y-%m-%d"),
+                        transport=transport, partial_reason=reason)
+    Path(report).parent.mkdir(parents=True, exist_ok=True)
+    Path(report).write_text(text)
+    return rows, reason
+
+
 def total_tokens(row):
     """Tokens for one ledger row: input + output + cache read + cache write."""
     return sum(row[f] for f in TOKEN_FIELDS)
@@ -298,13 +373,13 @@ def arm_stats(rows, arm):
         return {"arm": arm, "n": 0, "median_tokens": None, "median_cost": None, "pass_rate": None}
     return {"arm": arm, "n": len(mine),
             "median_tokens": statistics.median(total_tokens(r) for r in mine),
-            "median_cost": statistics.median(r["cost_usd"] for r in mine),
+            "median_cost": statistics.median([r["cost_usd"] for r in mine if r["cost_usd"] is not None] or [0.0]),
             "pass_rate": sum(bool(r["ac_pass"]) for r in mine) / len(mine)}
 
 
 def pct_change(baseline, treatment):
     """Percent change from baseline to treatment (negative = fewer); None if baseline is 0."""
-    return None if not baseline else float((Fraction(treatment) - Fraction(baseline)) / Fraction(baseline) * 100)
+    return None if not baseline or treatment is None else float((Fraction(treatment) - Fraction(baseline)) / Fraction(baseline) * 100)
 
 
 def verdict(baseline, treatment):
@@ -386,7 +461,8 @@ def main(argv=None):
     ap.add_argument("--tasks", default=str(DEFAULT_TASKS), help="tasks file (default %(default)s)")
     args = ap.parse_args(argv)
     try:
-        cells = plan(load_tasks(args.tasks))
+        tasks = load_tasks(args.tasks)
+        cells = plan(tasks)
     except PlanError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -395,8 +471,20 @@ def main(argv=None):
             print(f"{c['task']} {c['arm']} run {c['run']}")
         print(f"{len(cells)} runs")
         return 0
-    print("error: real runs not implemented yet", file=sys.stderr)
-    return 2
+    probed = probe_transport()
+    if not probed["transport"]:
+        reason = f"no GitHits transport usable: {probed['summary']}"
+        REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        REPORT_PATH.write_text(build_report(read_ledger(LEDGER_PATH), tasks, version="unknown", model=MODEL,
+                                            date=time.strftime("%Y-%m-%d"), partial_reason=reason))
+        print(f"stopped early: {reason}", file=sys.stderr)
+        return 1
+    rows, reason = run_experiment(tasks, cells, githits_server=probed["server"], transport=probed["transport"])
+    print(f"{len(rows)} runs recorded; report {REPORT_PATH}")
+    if reason:
+        print(f"stopped early: {reason}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
