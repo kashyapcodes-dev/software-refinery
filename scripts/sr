@@ -622,7 +622,8 @@ def draft_pr(repo, branch, key, base=MAIN, states="all"):
         body = f"Milestone {key}"
     gh("api", "-X", "POST", f"repos/{repo}/pulls", payload={
         "head": branch, "base": short(MAIN), "draft": True,
-        "title": subjects.split("\n")[0] or branch, "body": body})
+        "title": subjects.split("\n")[0] or branch,
+        "body": f"{body}\n\nApproval: required (draft, not reviewed or QA'd yet)"})
     return None
 
 

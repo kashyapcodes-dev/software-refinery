@@ -339,9 +339,9 @@ def test_37_ac1_no_instruction_git_pushes_a_work_branch(path):
 def test_37_ac1_the_publishing_rule_is_stated():
     has(TRACKER, "Never push straight to `main`; every change reaches `main` through a PR",
         "after a clean secret scan", "`sr push`, `sr land` and `sr sweep --publish`",
-        "Only `sr-release` or a human merges", "gate policy (#38")
+        "Only `sr-release` or a human merges", "`close-milestone`, \"Approval\"")
     has("README.md", "Never push straight to `main`", "after a clean secret scan",
-        "gate policy (#38", "also pushes work branches")
+        "`close-milestone`, \"Approval\"", "also pushes work branches")
     has(DESK, "publish with `sr push`")
     assert "rebase on `origin/main` if the push is rejected" not in skill("refinery")
     has("skills/implement-task/SKILL.md", "not published: <reason>")

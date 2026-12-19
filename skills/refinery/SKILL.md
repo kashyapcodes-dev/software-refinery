@@ -1,7 +1,7 @@
 ---
 name: refinery
 description: Human's software refinery front desk. Starts projects and runs the trunk-based SDLC loop (spec → plan → build → review → QA → close) with sr-* workers, tracked in GitHub issues or a local spec file. Also handles status, approvals and change requests. Use for "new project", "load tasks", "refinery status", "approve <task>", "changes on <task>".
-version: 0.6.0
+version: 0.7.0
 metadata:
   hermes:
     tags: [sdlc, orchestration, software-refinery]
@@ -56,9 +56,9 @@ idea ─► Spec (sr-pm) ─[GATE 1]─► Plan (sr-architect) ─[GATE 2]─►
   each task: branch from sr/<key> ─► sr-coder ─► green checks ─► squash merge into sr/<key> (draft PR)
   all tasks done ─► one review (sr-reviewer) ─► QA on sr/<key> (sr-qa)
   (review or QA failures → bug tasks, merged the same way, then re-review and QA again)
-  ─► Close (sr-release: devlog, spec status, PR) ─[GATE 3]─► PR merged to main + tag
+  ─► Close (sr-release: devlog, spec status, PR) ─[GATE 3, only if required]─► PR merged to main + tag
 ```
-`sr land` and Status publish work branches; only sr-release takes one to `main`: release branch (or an Experiment PR, `tracker`) → PR → merge on Gate 3. Publishing, gates and approvals: see `tracker`.
+`sr land` and Status publish work branches; only sr-release takes one to `main`: release branch (or an Experiment PR, `tracker`) → PR → merge. Publishing, gates and approvals: see `tracker`. Gate 3 opens only when `close-milestone`, "Approval" says so.
 
 ## Load a task file ("load tasks <path>")
 For a ready-made YAML plan (`status: approved` clears Gates 1 and 2).
