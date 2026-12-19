@@ -137,6 +137,25 @@ def claude_cmd(prompt, mcp_file, agents_file, session_id, claude="claude"):
             "--permission-mode", "bypassPermissions"]
 
 
+def error_text(stdout, stderr, returncode):
+    """Text that may carry a limit/upgrade message: stderr always; from the CLI JSON only the
+    error fields (result text when is_error, api_error_status), never usage or success text.
+    Unparseable stdout counts only when claude exited nonzero."""
+    parts = [stderr or ""]
+    try:
+        d = json.loads(stdout)
+    except ValueError:
+        d = None
+    if isinstance(d, dict):
+        if d.get("api_error_status") is not None:
+            parts.append(f"HTTP {d['api_error_status']}")
+        if d.get("is_error"):
+            parts.append(str(d.get("result") or ""))
+    elif returncode:
+        parts.append(stdout or "")
+    return "\n".join(parts)
+
+
 def parse_cli(stdout):
     """Own capture from the CLI JSON result: token fields, cost and an error flag."""
     d = json.loads(stdout)
@@ -205,7 +224,7 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
             usage = {k: 0 for k in TOKEN_FIELDS} | {"cost_usd": None, "is_error": True}
         if usage.pop("is_error") or p.returncode:
             row["aborted_reason"] = f"claude exit {p.returncode}"
-        hit = LIMIT_RE.search(f"{p.stdout}\n{p.stderr}")
+        hit = LIMIT_RE.search(error_text(p.stdout, p.stderr, p.returncode))
         if hit:
             row["stop_reason"] = f"rate limit or upgrade prompt from claude ({hit.group(0).strip()!r})"
             row["aborted_reason"] = row["stop_reason"]

@@ -622,3 +622,36 @@ def test_ac10_dry_run_real_tasks_file(capsys, monkeypatch):
     last = capsys.readouterr().out.strip().splitlines()[-1]
     n = int(last.split()[0])
     assert 0 < n <= 72
+
+
+# ---- B1: limit text matched only in error output (AC-6) ----
+def usage_json(tokens, result, is_error=False, **extra):
+    return json.dumps({"is_error": is_error, "total_cost_usd": 0.25, "result": result,
+                       "usage": {"input_tokens": tokens, "output_tokens": 1,
+                                 "cache_read_input_tokens": 1, "cache_creation_input_tokens": 1}, **extra})
+
+
+@pytest.mark.parametrize("tokens,result", [(429, "done"), (1, "added a rate limiter and a usage limit"),
+                                           (1, "upgrade to v2 of the paid plan docs")])
+def test_ac6_success_output_never_stops(env, tokens, result):
+    make_env(env, "print(%r)\n" % usage_json(tokens, result))
+    rows, reason, rep = go(env)
+    assert reason is None and len(rows) == 6 and "PARTIAL" not in rep.read_text()
+
+
+def test_ac6_error_json_result_text_stops(env):
+    make_env(env, "print(%r)\n" % usage_json(1, "API Error: 429 RATE_LIMITED", is_error=True))
+    rows, reason, rep = go(env)
+    assert reason and "limit" in reason.lower() and len(calls_n(env)) == 1
+
+
+def test_ac6_error_json_api_status_429_stops(env):
+    make_env(env, "print(%r)\n" % usage_json(1, "boom", is_error=True, api_error_status=429))
+    rows, reason, rep = go(env)
+    assert reason and len(calls_n(env)) == 1
+
+
+def test_ac6_success_stderr_limit_text_still_stops(env):
+    make_env(env, "print('429 Too Many Requests', file=sys.stderr)\n" + ok_body(0.25))
+    rows, reason, rep = go(env)
+    assert reason and len(calls_n(env)) == 1
