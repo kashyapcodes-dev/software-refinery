@@ -6,12 +6,18 @@ Usage: githits_eval.py [--dry-run] [--tasks PATH]
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, re, statistics, subprocess, sys
+from fractions import Fraction
 from pathlib import Path
 
 ARMS = ("baseline", "githits")
 MAX_RUNS = 72  # hard cap on total runs (12 tasks x 2 arms x 3)
 DEFAULT_TASKS = Path("experiments/githits-tasks.json")
+REPORT_PATH = Path("docs/experiments/githits.md")
+# Verdict thresholds in percent of median tokens saved; frozen in experiments/45.md (a test cross-checks).
+ADOPT_PCT = 15
+INCONCLUSIVE_PCT = 5
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 # Prompts leave the machine (to the model and to GitHits), so reject anything key-shaped.
 SECRET_RE = re.compile(
     r"sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -72,6 +78,99 @@ def plan(tasks):
         _guard(t)
     return [{"task": t["id"], "arm": arm, "run": r}
             for t in tasks["tasks"] for r in range(1, runs + 1) for arm in ARMS]
+
+
+def total_tokens(row):
+    """Tokens for one ledger row: input + output + cache read + cache write."""
+    return sum(row[f] for f in TOKEN_FIELDS)
+
+
+def arm_stats(rows, arm):
+    """Median tokens, median cost and pass rate over `arm`'s rows; None fields when it has none."""
+    mine = [r for r in rows if r["arm"] == arm]
+    if not mine:
+        return {"arm": arm, "n": 0, "median_tokens": None, "median_cost": None, "pass_rate": None}
+    return {"arm": arm, "n": len(mine),
+            "median_tokens": statistics.median(total_tokens(r) for r in mine),
+            "median_cost": statistics.median(r["cost_usd"] for r in mine),
+            "pass_rate": sum(bool(r["ac_pass"]) for r in mine) / len(mine)}
+
+
+def pct_change(baseline, treatment):
+    """Percent change from baseline to treatment (negative = fewer); None if baseline is 0."""
+    return None if not baseline else float((Fraction(treatment) - Fraction(baseline)) / Fraction(baseline) * 100)
+
+
+def verdict(baseline, treatment):
+    """Apply the frozen rule to two arm_stats dicts; returns (result, rule text).
+
+    Exact fractions keep the 15% and 5% boundaries free of float error. Any pass-rate drop
+    rejects, whatever the token saving. No data on either arm is inconclusive.
+    """
+    if not baseline["n"] or not treatment["n"] or not baseline["median_tokens"]:
+        return "inconclusive", "No complete data for both arms; no rule could be applied. Rerun."
+    saved = (1 - Fraction(treatment["median_tokens"]) / Fraction(baseline["median_tokens"])) * 100
+    drop = Fraction(treatment["pass_rate"]).limit_denominator(10**6) < Fraction(baseline["pass_rate"]).limit_denominator(10**6)
+    if drop:
+        return "reject", "Pass rate dropped (any drop rejects)."
+    if saved >= ADOPT_PCT:
+        return "adopt", f"Median tokens down at least {ADOPT_PCT}% with pass rate equal or better."
+    if saved >= INCONCLUSIVE_PCT:
+        return "inconclusive", (f"Median tokens down {INCONCLUSIVE_PCT}-{ADOPT_PCT}% with no pass-rate drop; "
+                                "rerun suggested.")
+    return "reject", f"Median tokens down under {INCONCLUSIVE_PCT}% (or up)."
+
+
+def _fmt(x, spec):
+    return "n/a" if x is None else format(x, spec)
+
+
+def _stats_table(rows):
+    lines = ["| arm | runs | median tokens | median cost (USD) | pass rate |", "|---|---|---|---|---|"]
+    stats = [arm_stats(rows, a) for a in ARMS]
+    for s in stats:
+        rate = None if s["pass_rate"] is None else s["pass_rate"] * 100
+        lines.append(f"| {s['arm']} | {s['n']} | {_fmt(s['median_tokens'], 'g')} | "
+                     f"{_fmt(s['median_cost'], '.4f')} | {_fmt(rate, '.0f')}{'' if rate is None else '%'} |")
+    return stats, lines
+
+
+def _task_list(tasks):
+    return [f"- `{t['id']}`: base `{t['base']}`, ACs {', '.join(t['acs'])}" for t in tasks]
+
+
+def build_report(rows, tasks, *, version, model, date, transport=None, partial_reason=None):
+    """Render docs/experiments/githits.md as text from ledger rows and the tasks file.
+
+    Sanity tasks get their own section and never enter the headline stats or verdict.
+    `partial_reason` (why the run stopped early) adds a PARTIAL banner.
+    """
+    sanity_ids = {t["id"] for t in tasks["tasks"] if t.get("sanity")}
+    main_rows = [r for r in rows if r["task"] not in sanity_ids]
+    sanity_rows = [r for r in rows if r["task"] in sanity_ids]
+    (base, treat), table = _stats_table(main_rows)
+    result, rule = verdict(base, treat)
+    change = pct_change(base["median_tokens"], treat["median_tokens"])
+    out = ["# GitHits MCP for sr-coder: replay results", ""]
+    if partial_reason:
+        out += [f"> **PARTIAL**: the run stopped early ({partial_reason}). Figures cover completed runs only.", ""]
+    out += [f"- GitHits version: {version}", f"- Model: {model}", f"- Date: {date}"]
+    if transport:
+        out.append(f"- Transport: {transport}")
+    out += ["- Note: tokens = input + output + cache read + cache write; cost shown beside it.", "",
+            "## Results", ""] + table
+    out += ["", f"Change in median tokens (githits vs baseline): {_fmt(change, '+.1f')}%", "",
+            f"## Verdict: {result}", "", f"Rule applied: {rule}", "",
+            f"This result is valid only for GitHits {version}, the replayed tasks and {model}.", "",
+            "## Privacy", "",
+            "Prompts and queries leave the machine (to the model provider and, in the githits arm, to "
+            "GitHits). Only public repositories are replayed; no secrets are included in prompts.", "",
+            "## Tasks", ""] + _task_list([t for t in tasks["tasks"] if t["id"] not in sanity_ids])
+    out += ["", "## Sanity (UpstreamBench; not part of the verdict)", ""]
+    out += _task_list([t for t in tasks["tasks"] if t["id"] in sanity_ids]) or ["- none"]
+    if sanity_rows:
+        out += [""] + _stats_table(sanity_rows)[1]
+    return "\n".join(out) + "\n"
 
 
 def main(argv=None):
