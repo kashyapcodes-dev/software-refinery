@@ -6,7 +6,7 @@ Usage: githits_eval.py [--dry-run] [--tasks PATH]
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
 """
-import argparse, json, os, re, statistics, subprocess, sys, time, uuid
+import argparse, json, os, re, statistics, subprocess, sys, time, urllib.error, urllib.request, uuid
 from fractions import Fraction
 from pathlib import Path
 
@@ -209,6 +209,81 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
         _git("worktree", "remove", str(wt), cwd=clone)
     append_row(ledger, row)
     return row
+
+
+TOKEN_ENV = "GITHITS_API_TOKEN"  # NAME of the env var holding the stdio API token; the value is never read here
+STDIO_COMMAND = ["npx", "-y", "githits", "mcp"]  # unverified against GitHits docs; override via stdio_server
+
+
+def check_hosted(url, timeout=15):
+    """Non-interactive hosted check: one MCP `initialize` POST with no browser or prompt.
+
+    A harness run cannot do an OAuth dance, so only an unauthenticated 2xx counts as working;
+    401/403 (needs OAuth) and network errors are failures whose detail goes in the report.
+    """
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "githits-eval", "version": "0"}}})
+    req = urllib.request.Request(url, data=body.encode(), method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return 200 <= r.status < 300, f"initialize HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"initialize HTTP {e.code}"
+    except (OSError, ValueError) as e:
+        return False, f"initialize failed: {e}"
+
+
+def check_stdio(server, env):
+    """True when the stdio server process starts and stays up briefly (no model or GitHits call)."""
+    try:
+        p = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env={**env, TOKEN_ENV: env.get(TOKEN_ENV, "")})
+    except OSError as e:
+        return False, f"spawn failed: {e}"
+    try:
+        p.wait(timeout=3)
+        return False, f"exited early with {p.returncode}"
+    except subprocess.TimeoutExpired:
+        return True, "process started"
+    finally:
+        p.kill()
+
+
+def probe_transport(*, hosted_check=check_hosted, stdio_check=check_stdio, env=None, token_env=TOKEN_ENV):
+    """Pick the GitHits transport for the githits arm (AC-2) and say why.
+
+    Tries hosted first; on failure the local stdio server, whose token the config references by
+    env var name only (`${NAME}`), so no secret is ever written to a file or the report. Returns
+    {transport: "hosted"|"stdio"|None, server: mcp config|None, summary: report text}. None means
+    neither worked: callers stop and publish a partial report. Checks are injected for tests;
+    an exception from a check counts as that transport failing.
+    """
+    env = os.environ if env is None else env
+    notes = []
+
+    def attempt(check, *args):
+        try:
+            return check(*args)
+        except Exception as e:  # a crashing probe is a failed probe, never a crash of the harness
+            return False, f"{type(e).__name__}: {e}"
+
+    ok, detail = attempt(hosted_check, HOSTED_GITHITS["url"])
+    if ok:
+        return {"transport": "hosted", "server": dict(HOSTED_GITHITS),
+                "summary": f"hosted transport works non-interactively ({detail})"}
+    notes.append(f"hosted failed ({detail})")
+    if not env.get(token_env):
+        notes.append(f"stdio unavailable: env var {token_env} is not set")
+        return {"transport": None, "server": None, "summary": "; ".join(notes) + "; no transport usable"}
+    server = {"type": "stdio", "command": STDIO_COMMAND[0], "args": STDIO_COMMAND[1:],
+              "env": {token_env: "${" + token_env + "}"}}
+    ok, detail = attempt(stdio_check, server, env)
+    if ok:
+        return {"transport": "stdio", "server": server,
+                "summary": "; ".join(notes) + f"; stdio transport used ({detail})"}
+    notes.append(f"stdio failed ({detail})")
+    return {"transport": None, "server": None, "summary": "; ".join(notes) + "; no transport usable"}
 
 
 def total_tokens(row):

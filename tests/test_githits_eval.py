@@ -381,3 +381,78 @@ def test_ac5_langfuse_failure_falls_back_to_cli(env, body):
     lf.write_text(body)
     row = ge.execute(t, "baseline", 1, ledger=tmp / "r.jsonl", workdir=tmp / "work", langfuse=lf)
     assert row["source"] == "cli" and row["cost_usd"] == 0.25
+
+
+# --- AC-2: transport probe (fakes only; no network, no token read from a file) ---
+
+def probe(hosted=None, stdio=None, env=None, **kw):
+    boom = lambda *a: (_ for _ in ()).throw(AssertionError("must not be called"))
+    return ge.probe_transport(hosted_check=hosted or boom, stdio_check=stdio or boom,
+                              env={} if env is None else env, **kw)
+
+
+def test_ac2_hosted_ok_uses_hosted_and_skips_stdio():
+    r = probe(hosted=lambda url: (True, "initialize 200"))
+    assert r["transport"] == "hosted" and r["server"] == ge.HOSTED_GITHITS
+    assert "hosted" in r["summary"] and "works" in r["summary"]
+
+
+def test_ac2_hosted_failure_falls_back_to_stdio_with_env_reference_only():
+    r = probe(hosted=lambda url: (False, "401 needs OAuth"),
+              stdio=lambda server, env: (True, "ok"), env={"GITHITS_API_TOKEN": "s3cret-value-123"})
+    assert r["transport"] == "stdio" and r["server"]["type"] == "stdio"
+    assert "401 needs OAuth" in r["summary"] and "stdio" in r["summary"]
+    assert "s3cret-value-123" not in json.dumps(r)  # token is referenced by env var name, never copied
+    assert r["server"]["env"] == {"GITHITS_API_TOKEN": "${GITHITS_API_TOKEN}"}
+
+
+def test_ac2_custom_token_env_name():
+    r = probe(hosted=lambda u: (False, "x"), stdio=lambda s, e: (True, "ok"),
+              env={"MY_TOK": "v"}, token_env="MY_TOK")
+    assert r["server"]["env"] == {"MY_TOK": "${MY_TOK}"}
+
+
+def test_ac2_token_env_missing_skips_stdio_and_reports_partial():
+    r = probe(hosted=lambda u: (False, "no auth"))  # stdio_check would raise if called
+    assert r["transport"] is None and r["server"] is None
+    assert "GITHITS_API_TOKEN" in r["summary"] and "no auth" in r["summary"]
+
+
+def test_ac2_both_fail_stops_with_partial():
+    r = probe(hosted=lambda u: (False, "h"), stdio=lambda s, e: (False, "spawn failed"),
+              env={"GITHITS_API_TOKEN": "v"})
+    assert r["transport"] is None and "spawn failed" in r["summary"]
+
+
+def test_ac2_check_exception_counts_as_failure():
+    def bad(url):
+        raise OSError("dns")
+    r = probe(hosted=bad)
+    assert r["transport"] is None and "dns" in r["summary"]
+
+
+def test_ac2_default_hosted_check_never_prompts_and_reports_unauthorised(monkeypatch):
+    import urllib.error
+    def fake_open(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+    monkeypatch.setattr(ge.urllib.request, "urlopen", fake_open)
+    ok, detail = ge.check_hosted("https://mcp.githits.com")
+    assert ok is False and "401" in detail
+
+
+def test_ac2_default_hosted_check_2xx(monkeypatch):
+    class R:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    monkeypatch.setattr(ge.urllib.request, "urlopen", lambda req, timeout=None: R())
+    assert ge.check_hosted("https://mcp.githits.com")[0] is True
+
+
+def test_ac2_transport_flows_into_ledger_and_report(env):
+    r = probe(hosted=lambda u: (False, "x"), stdio=lambda s, e: (True, "ok"), env={"GITHITS_API_TOKEN": "v"})
+    row = run_cell(env, "githits", githits_server=r["server"], transport=r["transport"])
+    assert row["transport"] == "stdio"
+    rep = ge.build_report([row], {"tasks": [env[0]]}, version="1", model="m", date="d",
+                          transport=r["transport"])
+    assert "Transport: stdio" in rep
