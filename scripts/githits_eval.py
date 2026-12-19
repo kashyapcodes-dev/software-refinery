@@ -4,7 +4,8 @@
 Usage: githits_eval.py [--dry-run] [--tasks PATH]
 
 Real run (spends tokens; needs claude and GitHits auth): drop --dry-run. It resumes from the
-ledger, stops at the spend ceiling and writes docs/experiments/githits.md. Dry-run is the free check.
+ledger, stops at the spend ceiling (checked after each run, so spend can overshoot the $75 ceiling
+by up to one run, $2) and writes docs/experiments/githits.md. Dry-run is the free check.
 
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
@@ -89,6 +90,13 @@ TOTAL_CEILING_USD = 75  # cumulative spend reaching this stops the whole experim
 LEDGER_PATH = Path(".refinery/45/replay/runs.jsonl")
 WORKDIR = Path(".refinery/45/replay/work")
 LIMIT_RE = re.compile(r"\b429\b|RATE_LIMITED|rate[ _-]?limit|upgrade (your |to )|paid plan|usage limit", re.I)
+CLAUDE_TIMEOUT_S = 1800  # --max-budget-usd bounds cost, not time: a hang must not block an overnight run
+CHECK_TIMEOUT_S = 600
+# Host vars the claude subprocess and the AC check may see: nothing else (no other API keys).
+ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM",
+             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
+             "CLAUDE_CONFIG_DIR")
+CHECK_ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "TERM")
 LANGFUSE = Path.home() / ".claude/skills/langfuse/langfuse.py"
 HOSTED_GITHITS = {"type": "http", "url": "https://mcp.githits.com"}
 WORKER = Path(__file__).resolve().parent.parent / "workers/sr-coder/worker.md"
@@ -123,6 +131,33 @@ def coder_overlay(arm, githits_server=None):
     if arm == "githits":
         agent["mcpServers"] = {"githits": githits_server or HOSTED_GITHITS}
     return {"sr-coder": agent}
+
+
+def minimal_env(arm, allow=None, host=None):
+    """Explicit env for a subprocess: only allowlisted host vars; the GitHits token only for the
+    githits arm, so the baseline arm and the AC check never see it."""
+    host = os.environ if host is None else host
+    out = {k: host[k] for k in (ENV_ALLOW if allow is None else allow) if k in host}
+    if arm == "githits" and TOKEN_ENV in host:
+        out[TOKEN_ENV] = host[TOKEN_ENV]
+    return out
+
+
+def run_bounded(cmd, *, timeout, **kw):
+    """subprocess.run in its own process group; on timeout kill the whole group (so a
+    `shell=True` child dies too) and re-raise TimeoutExpired."""
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True, **kw) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+            proc.communicate()
+            raise
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
 def claude_cmd(prompt, mcp_file, agents_file, session_id, claude="claude"):
@@ -192,7 +227,7 @@ def append_row(path, row):
 
 
 def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=None,
-            langfuse=None, transport="hosted"):
+            langfuse=None, transport="hosted", claude_timeout=None, check_timeout=None):
     """Run one cell and append its ledger row; returns the row.
 
     Fresh detached worktree at task["base"], the task prompt verbatim, Sonnet 5.5 pinned, arm
@@ -214,16 +249,22 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
     row = {"task": task["id"], "arm": arm, "run": run, "transport": transport if arm == "githits" else None,
            "aborted_reason": None}
     t0 = time.monotonic()
+    claude_timeout = CLAUDE_TIMEOUT_S if claude_timeout is None else claude_timeout
+    check_timeout = CHECK_TIMEOUT_S if check_timeout is None else check_timeout
     try:
-        p = subprocess.run(claude_cmd(task["prompt"], mcp, agents, sid, claude), cwd=wt,
-                           capture_output=True, text=True)
+        try:
+            p = run_bounded(claude_cmd(task["prompt"], mcp, agents, sid, claude), cwd=wt,
+                            timeout=claude_timeout, env=minimal_env(arm))
+        except subprocess.TimeoutExpired:
+            p = subprocess.CompletedProcess([], 124, "", "")
+            row["aborted_reason"] = f"claude timed out after {claude_timeout}s"
         row["wall_s"] = round(time.monotonic() - t0, 2)
         try:
             usage = parse_cli(p.stdout)
         except ValueError:
             usage = {k: 0 for k in TOKEN_FIELDS} | {"cost_usd": None, "is_error": True}
         if usage.pop("is_error") or p.returncode:
-            row["aborted_reason"] = f"claude exit {p.returncode}"
+            row["aborted_reason"] = row["aborted_reason"] or f"claude exit {p.returncode}"
         hit = LIMIT_RE.search(error_text(p.stdout, p.stderr, p.returncode))
         if hit:
             row["stop_reason"] = f"rate limit or upgrade prompt from claude ({hit.group(0).strip()!r})"
@@ -233,8 +274,14 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
         if (row["cost_usd"] or 0) >= RUN_LIMIT_USD:
             row["aborted_reason"] = f"per-run limit ${RUN_LIMIT_USD:.2f} reached"
         row["source"] = "langfuse" if lf else "cli"
-        chk = subprocess.run(task["check"], shell=True, cwd=wt, capture_output=True, text=True)
-        row["ac_pass"] = chk.returncode == 0
+        row["ac_pass"] = False  # unscored unless the check runs and passes
+        if "timed out" not in (row["aborted_reason"] or ""):  # a run killed mid-task is not scored
+            try:
+                chk = run_bounded(task["check"], shell=True, cwd=wt, timeout=check_timeout,
+                                  env=minimal_env("baseline", CHECK_ENV_ALLOW))
+                row["ac_pass"] = chk.returncode == 0
+            except subprocess.TimeoutExpired:
+                row["aborted_reason"] = row["aborted_reason"] or f"check timed out after {check_timeout}s"
     finally:
         _git("add", "-A", cwd=wt)
         _git("-c", "user.name=replay", "-c", "user.email=replay@localhost", "commit", "-q",

@@ -318,6 +318,7 @@ def env(tmp_path, monkeypatch):
     log = tmp_path / "log.jsonl"
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_LOG", str(log))
+    monkeypatch.setattr(ge, "ENV_ALLOW", (*ge.ENV_ALLOW, "FAKE_LOG"))  # test-only: the fake claude logs here
     t = task(0, repo=str(repo), base=base, check="test \"$(cat f.txt)\" = one")
     return t, repo, log, tmp_path
 
@@ -655,3 +656,63 @@ def test_ac6_success_stderr_limit_text_still_stops(env):
     make_env(env, "print('429 Too Many Requests', file=sys.stderr)\n" + ok_body(0.25))
     rows, reason, rep = go(env)
     assert reason and len(calls_n(env)) == 1
+
+
+# ---- B2: minimal env and bounded subprocesses (AC-3, AC-6, AC-9) ----
+VARS_DUMP = ("open(os.environ['FAKE_LOG'] + '.vars', 'a').write(json.dumps(sorted(os.environ)) + '\\n')\n")
+
+
+def vars_seen(env):
+    p = env[2].with_name(env[2].name + ".vars")
+    return [set(json.loads(x)) for x in p.read_text().splitlines()]
+
+
+def test_ac9_claude_env_is_minimal_and_token_only_for_githits_arm(env, monkeypatch):
+    for k in ("OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "GITHITS_API_TOKEN"):
+        monkeypatch.setenv(k, "secret-value")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "needed")
+    make_env(env, VARS_DUMP + ok_body(0.25))
+    run_cell(env, "baseline")
+    run_cell(env, "githits", 2)
+    base, git = vars_seen(env)
+    for seen in (base, git):
+        assert {"PATH", "HOME", "ANTHROPIC_API_KEY", "FAKE_LOG"} <= seen
+        assert not seen & {"OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"}
+    assert "GITHITS_API_TOKEN" not in base and "GITHITS_API_TOKEN" in git
+
+
+def test_ac9_githits_arm_without_token_in_host_has_none(env, monkeypatch):
+    monkeypatch.delenv("GITHITS_API_TOKEN", raising=False)
+    make_env(env, VARS_DUMP + ok_body(0.25))
+    run_cell(env, "githits")
+    assert "GITHITS_API_TOKEN" not in vars_seen(env)[0]
+
+
+def test_ac9_check_command_gets_no_secrets(env, monkeypatch):
+    monkeypatch.setenv("GITHITS_API_TOKEN", "secret-value")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-value")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-value")
+    t = dict(env[0], check='test -z "$GITHITS_API_TOKEN$OPENAI_API_KEY$ANTHROPIC_API_KEY" && test "$(cat f.txt)" = one')
+    make_env(env, ok_body(0.25))
+    row = ge.execute(t, "githits", 1, ledger=env[3] / "runs.jsonl", workdir=env[3] / "work",
+                     langfuse=env[3] / "none.py")
+    assert row["ac_pass"] is True
+
+
+def test_ac6_claude_hang_times_out_records_aborted_reason(env):
+    make_env(env, "import time\ntime.sleep(30)\n")
+    row = run_cell(env, "baseline", claude_timeout=1)
+    assert "timed out" in row["aborted_reason"] and row["ac_pass"] is False
+    assert row["wall_s"] < 15
+
+
+def test_ac6_check_hang_times_out_records_aborted_reason(env):
+    make_env(env, ok_body(0.25))
+    t = dict(env[0], check="sleep 30")
+    row = ge.execute(t, "baseline", 1, ledger=env[3] / "runs.jsonl", workdir=env[3] / "work",
+                     langfuse=env[3] / "none.py", check_timeout=1)
+    assert "check timed out" in row["aborted_reason"] and row["ac_pass"] is False
+
+
+def test_ac6_default_timeouts_generous():
+    assert ge.CLAUDE_TIMEOUT_S == 1800 and ge.CHECK_TIMEOUT_S == 600
