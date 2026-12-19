@@ -6,7 +6,7 @@ Usage: githits_eval.py [--dry-run] [--tasks PATH]
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
 """
-import argparse, json, os, re, statistics, subprocess, sys
+import argparse, json, os, re, statistics, subprocess, sys, time, uuid
 from fractions import Fraction
 from pathlib import Path
 
@@ -78,6 +78,137 @@ def plan(tasks):
         _guard(t)
     return [{"task": t["id"], "arm": arm, "run": r}
             for t in tasks["tasks"] for r in range(1, runs + 1) for arm in ARMS]
+
+MODEL = "claude-sonnet-5-5"  # pinned for both arms (AC-3)
+RUN_BUDGET_USD = "2.00"
+LANGFUSE = Path.home() / ".claude/skills/langfuse/langfuse.py"
+HOSTED_GITHITS = {"type": "http", "url": "https://mcp.githits.com"}
+WORKER = Path(__file__).resolve().parent.parent / "workers/sr-coder/worker.md"
+
+
+def _git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+
+
+def ensure_clone(task, cache):
+    """Clone the task repo once into `cache`; return its path (a local path repo is used as is)."""
+    src = task["repo"]
+    if Path(src).is_dir():
+        return Path(src)
+    dest = Path(cache) / re.sub(r"\W+", "_", src)
+    if not dest.exists():
+        r = _git("clone", "--quiet", src, str(dest))
+        if r.returncode:
+            raise RuntimeError(f"clone {src} failed: {r.stderr.strip()}")
+    return dest
+
+
+def coder_overlay(arm, githits_server=None):
+    """Per-run agent overlay (`--agents`): sr-coder with the real worker prompt, pinned model.
+
+    Only the githits arm carries the MCP server, and only on this agent, so no other agent,
+    the global config or the repo's agents are touched (AC-3, AC-10). Both arms use the same
+    agent and prompt; the only difference is `mcpServers`.
+    """
+    body = WORKER.read_text().split("---", 2)[-1].strip() if WORKER.exists() else "You are sr-coder."
+    agent = {"description": "sr-coder replay overlay", "prompt": body, "model": MODEL}
+    if arm == "githits":
+        agent["mcpServers"] = {"githits": githits_server or HOSTED_GITHITS}
+    return {"sr-coder": agent}
+
+
+def claude_cmd(prompt, mcp_file, agents_file, session_id, claude="claude"):
+    """Headless `claude -p` argv. Flags verified against `claude --help` (2026-12): -p,
+    --model, --output-format json, --max-budget-usd, --mcp-config + --strict-mcp-config
+    (ignore every other MCP source), --agents <file> (path allowed with --print), --agent,
+    --session-id <uuid>, --permission-mode. Unverifiable without spend: that `--agents` JSON
+    honours `mcpServers` (documented for subagent definitions)."""
+    return [claude, "-p", prompt, "--model", MODEL, "--output-format", "json",
+            "--max-budget-usd", RUN_BUDGET_USD, "--strict-mcp-config", "--mcp-config", str(mcp_file),
+            "--agents", str(agents_file), "--agent", "sr-coder", "--session-id", session_id,
+            "--permission-mode", "bypassPermissions"]
+
+
+def parse_cli(stdout):
+    """Own capture from the CLI JSON result: token fields, cost and an error flag."""
+    d = json.loads(stdout)
+    u = d.get("usage") or {}
+    return {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0),
+            "cache_read_tokens": u.get("cache_read_input_tokens", 0),
+            "cache_write_tokens": u.get("cache_creation_input_tokens", 0),
+            "cost_usd": d.get("total_cost_usd", 0.0), "is_error": bool(d.get("is_error"))}
+
+
+def langfuse_usage(session_id, script=None):
+    """Usage of one session from the Langfuse skill script, or None when unavailable/incomplete."""
+    script = Path(script or LANGFUSE)
+    if not script.exists():
+        return None
+    try:
+        r = subprocess.run([sys.executable, str(script), "session", session_id],
+                           capture_output=True, text=True, timeout=60)
+        tot = (json.loads(r.stdout) or {}).get("totals") if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    need = (*TOKEN_FIELDS, "cost_usd")
+    if not isinstance(tot, dict) or not all(isinstance(tot.get(k), (int, float)) for k in need):
+        return None
+    return {k: tot[k] for k in need}
+
+
+def append_row(path, row):
+    """Append one run to the JSONL ledger (created with its parent dirs)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+
+
+def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=None,
+            langfuse=None, transport="hosted"):
+    """Run one cell and append its ledger row; returns the row.
+
+    Fresh detached worktree at task["base"], the task prompt verbatim, Sonnet 5.5 pinned, arm
+    MCP config via `claude_cmd`. Then the task's AC `check` runs in the worktree. Tokens/cost
+    come from Langfuse when it has the session, else the CLI JSON. The worktree is committed
+    over (so removal needs no force) and removed.
+    """
+    cell = Path(workdir) / f"{task['id']}-{arm}-{run}"
+    cell.mkdir(parents=True, exist_ok=True)
+    clone = ensure_clone(task, Path(workdir) / "clones")
+    wt = cell / "wt"
+    r = _git("worktree", "add", "--detach", str(wt), task["base"], cwd=clone)
+    if r.returncode:
+        raise RuntimeError(f"worktree at {task['base']} failed: {r.stderr.strip()}")
+    mcp, agents = cell / "mcp.json", cell / "agents.json"
+    mcp.write_text(json.dumps({"mcpServers": {}}))  # strict + empty: nothing global, ever
+    agents.write_text(json.dumps(coder_overlay(arm, githits_server)))
+    sid = str(uuid.uuid4())
+    row = {"task": task["id"], "arm": arm, "run": run, "transport": transport if arm == "githits" else None,
+           "aborted_reason": None}
+    t0 = time.monotonic()
+    try:
+        p = subprocess.run(claude_cmd(task["prompt"], mcp, agents, sid, claude), cwd=wt,
+                           capture_output=True, text=True)
+        row["wall_s"] = round(time.monotonic() - t0, 2)
+        try:
+            usage = parse_cli(p.stdout)
+        except ValueError:
+            usage = {k: 0 for k in TOKEN_FIELDS} | {"cost_usd": 0.0, "is_error": True}
+        if usage.pop("is_error") or p.returncode:
+            row["aborted_reason"] = f"claude exit {p.returncode}"
+        lf = langfuse_usage(sid, langfuse)
+        row |= lf or usage
+        row["source"] = "langfuse" if lf else "cli"
+        chk = subprocess.run(task["check"], shell=True, cwd=wt, capture_output=True, text=True)
+        row["ac_pass"] = chk.returncode == 0
+    finally:
+        _git("add", "-A", cwd=wt)
+        _git("-c", "user.name=replay", "-c", "user.email=replay@localhost", "commit", "-q",
+             "--allow-empty", "-m", "replay run", cwd=wt)
+        _git("worktree", "remove", str(wt), cwd=clone)
+    append_row(ledger, row)
+    return row
 
 
 def total_tokens(row):

@@ -1,5 +1,12 @@
-"""#45 AC-4/9/11: githits_eval harness skeleton (tasks file, plan, dry-run, guards)."""
-import importlib.util, json, subprocess
+"""#45 AC-3/4/5/9/11: githits_eval harness (tasks file, plan, dry-run, guards, execute).
+
+Verified against `claude --help` (2026-12-18), no model call: `-p`, `--model`,
+`--output-format json`, `--max-budget-usd`, `--mcp-config <files>` + `--strict-mcp-config`
+(ignore all other MCP sources), `--agents <json-or-file>` (a file path is allowed with `--print`),
+`--agent`, `--session-id <uuid>`, `--permission-mode`. Not verifiable without spend: that the
+`--agents` JSON honours `mcpServers` for the agent (documented for subagent definitions).
+"""
+import importlib.util, json, os, stat, subprocess
 from pathlib import Path
 
 import pytest
@@ -265,3 +272,112 @@ def test_ac9_curated_file_passes_guards_and_plans_within_cap():
     assert len(cells) <= 72
     for t in curated():
         assert ge.PUBLIC_REPO_RE.match(t["repo"]) and not ge.SECRET_RE.search(json.dumps(t))
+
+
+# ---- execute (AC-3, AC-5): fake `claude` on PATH, temp git repo ----
+
+FAKE = """#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+mcp = json.load(open(a[a.index("--mcp-config") + 1]))
+ag = json.load(open(a[a.index("--agents") + 1]))
+open(os.environ["FAKE_LOG"], "a").write(json.dumps({"argv": a, "cwd": os.getcwd(), "mcp": mcp, "agents": ag}) + "\\n")
+open("made.txt", "w").write("edit")
+print(json.dumps({"is_error": False, "total_cost_usd": 0.25, "duration_ms": 5,
+  "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300,
+            "cache_creation_input_tokens": 40}}))
+"""
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t")
+    (repo / "f.txt").write_text("one")
+    g("add", "."); g("commit", "-qm", "base")
+    base = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (repo / "f.txt").write_text("two")
+    g("commit", "-qam", "later")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "claude"
+    fake.write_text(FAKE)
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    log = tmp_path / "log.jsonl"
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    t = task(0, repo=str(repo), base=base, check="test \"$(cat f.txt)\" = one")
+    return t, repo, log, tmp_path
+
+
+def calls(log):
+    return [json.loads(x) for x in log.read_text().splitlines()]
+
+
+def run_cell(env, arm, n=1, **kw):
+    t, repo, log, tmp = env
+    return ge.execute(t, arm, n, ledger=tmp / "runs.jsonl", workdir=tmp / "work",
+                      langfuse=tmp / "none.py", **kw)
+
+
+def test_ac3_fresh_worktree_at_base_same_prompt_pinned_model(env):
+    for arm in ge.ARMS:
+        run_cell(env, arm)
+    c = calls(env[2])
+    assert len(c) == 2
+    assert c[0]["argv"][1] == c[1]["argv"][1] == "do thing 0"
+    for x in c:
+        assert x["argv"][x["argv"].index("--model") + 1] == "claude-sonnet-5-5"
+        assert "--strict-mcp-config" in x["argv"]
+        assert "--max-budget-usd" in x["argv"] and "--output-format" in x["argv"]
+    assert c[0]["cwd"] != c[1]["cwd"]
+    assert not os.path.exists(c[0]["cwd"])  # worktree removed
+    out = subprocess.run(["git", "-C", str(env[1]), "worktree", "list"], capture_output=True, text=True).stdout
+    assert out.count("\n") == 1
+
+
+def test_ac3_baseline_no_githits_treatment_only_on_sr_coder(env):
+    run_cell(env, "baseline")
+    run_cell(env, "githits")
+    base, treat = calls(env[2])
+    assert base["mcp"] == {"mcpServers": {}} == treat["mcp"]  # global config never has it
+    assert "githits" not in json.dumps([base["mcp"], base["agents"]])
+    assert list(treat["agents"]) == ["sr-coder"]
+    assert "githits" in treat["agents"]["sr-coder"]["mcpServers"]
+    assert "mcpServers" not in base["agents"]["sr-coder"]
+    assert base["agents"]["sr-coder"]["prompt"] == treat["agents"]["sr-coder"]["prompt"]
+
+
+def test_ac5_row_has_all_fields_cli_source(env):
+    row = run_cell(env, "githits", n=2)
+    assert row["source"] == "cli"
+    assert (row["task"], row["arm"], row["run"]) == ("t0", "githits", 2)
+    assert (row["input_tokens"], row["output_tokens"], row["cache_read_tokens"], row["cache_write_tokens"]) == (10, 20, 300, 40)
+    assert row["cost_usd"] == 0.25 and row["wall_s"] >= 0 and row["ac_pass"] is True
+    rows = [json.loads(x) for x in (env[3] / "runs.jsonl").read_text().splitlines()]
+    assert rows == [row]
+
+
+def test_ac5_failing_check_recorded_false(env):
+    env[0]["check"] = "false"
+    assert run_cell(env, "baseline")["ac_pass"] is False
+
+
+def test_ac5_langfuse_preferred_when_available(env):
+    t, repo, log, tmp = env
+    lf = tmp / "lf.py"
+    lf.write_text("import json; print(json.dumps({'totals': {'input_tokens': 1, 'output_tokens': 2,"
+                  " 'cache_read_tokens': 3, 'cache_write_tokens': 4, 'cost_usd': 0.5}}))")
+    row = ge.execute(t, "baseline", 1, ledger=tmp / "r.jsonl", workdir=tmp / "work", langfuse=lf)
+    assert row["source"] == "langfuse" and row["cost_usd"] == 0.5 and row["cache_write_tokens"] == 4
+
+
+@pytest.mark.parametrize("body", ["raise SystemExit(1)", "print('not json')", "print('{}')"])
+def test_ac5_langfuse_failure_falls_back_to_cli(env, body):
+    t, repo, log, tmp = env
+    lf = tmp / "lf.py"
+    lf.write_text(body)
+    row = ge.execute(t, "baseline", 1, ledger=tmp / "r.jsonl", workdir=tmp / "work", langfuse=lf)
+    assert row["source"] == "cli" and row["cost_usd"] == 0.25
