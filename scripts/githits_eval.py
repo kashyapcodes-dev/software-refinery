@@ -3,6 +3,9 @@
 
 Usage: githits_eval.py [--dry-run] [--tasks PATH]
 
+Real run (spends tokens; needs claude and GitHits auth): drop --dry-run. It resumes from the
+ledger, stops at the spend ceiling and writes docs/experiments/githits.md. Dry-run is the free check.
+
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
 """

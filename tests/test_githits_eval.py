@@ -581,3 +581,44 @@ def test_ac4_never_exceeds_72_runs(env):
     cells = [{"task": t["id"], "arm": "baseline", "run": r} for r in range(1, 80)]
     with pytest.raises(ge.PlanError):
         ge.run_experiment(tasks, cells, ledger=tmp / "runs.jsonl", workdir=tmp / "w", report=tmp / "r.md")
+
+
+# --- AC-10 scope guard ---------------------------------------------------------------------
+REPO = Path(__file__).resolve().parent.parent
+ALLOWED = {"scripts/githits_eval.py", "tests/test_githits_eval.py", "experiments/githits-tasks.json",
+           "docs/experiments/githits.md", "experiments/45.md"}
+PROTECTED = ("workers/", "skills/", "pyproject.toml", "pytest.ini", ".sr-checks", "uv.lock")
+
+
+def _diff_vs_main():
+    def git(*a):
+        return subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True)
+    base = next((r for r in ("origin/main", "main") if git("rev-parse", "--verify", "-q", r).returncode == 0), None)
+    if base is None:
+        pytest.skip("no main ref to diff against")
+    mb = git("merge-base", base, "HEAD")
+    if mb.returncode:
+        pytest.skip("no merge-base with main")
+    return [p for p in git("diff", "--name-only", mb.stdout.strip(), "HEAD").stdout.splitlines() if p]
+
+
+def test_ac10_diff_vs_main_only_allowed_files():
+    extra = [p for p in _diff_vs_main() if p not in ALLOWED]
+    assert not extra, f"files outside the AC-10 allowlist: {extra}"
+
+
+def test_ac10_harness_never_writes_protected_paths():
+    for p in (ge.REPORT_PATH, ge.LEDGER_PATH, ge.WORKDIR):
+        assert not str(p).startswith(PROTECTED), p
+    # the one reference to workers/ is a read of the coder definition
+    src = SCRIPT.read_text()
+    assert "workers/sr-coder/worker.md" in src
+    assert "WORKER.write" not in src and "WORKER.open" not in src
+
+
+def test_ac10_dry_run_real_tasks_file(capsys, monkeypatch):
+    monkeypatch.chdir(REPO)
+    assert ge.main(["--dry-run"]) == 0
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    n = int(last.split()[0])
+    assert 0 < n <= 72
