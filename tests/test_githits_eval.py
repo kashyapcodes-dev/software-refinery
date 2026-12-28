@@ -723,3 +723,17 @@ def test_claude_env_disables_tool_search_for_both_arms_but_not_checks():
     for arm in ("baseline", "githits"):
         assert ge.minimal_env(arm, host=host)["ENABLE_TOOL_SEARCH"] == "false"
     assert "ENABLE_TOOL_SEARCH" not in ge.minimal_env("baseline", ge.CHECK_ENV_ALLOW, host=host)
+
+
+def test_limit_runs_only_n_new_cells_and_reports_partial(tmp_path, monkeypatch):
+    ran = []
+    monkeypatch.setattr(ge, "execute", lambda t, a, r, **k: ran.append((t["id"], a, r)) or
+                        {"task": t["id"], "arm": a, "run": r, "cost_usd": 0.1, "ac_pass": True,
+                         "input_tokens": 1, "output_tokens": 1, "cache_read_tokens": 0, "cache_write_tokens": 0})
+    tasks = {"tasks": [{"id": "t1", "base": "abc", "acs": ["AC-1"]}]}
+    cells = [{"task": "t1", "arm": a, "run": r} for r in (1, 2) for a in ("baseline", "githits")]
+    rows, reason = ge.run_experiment(tasks, cells, ledger=tmp_path / "l.jsonl", workdir=tmp_path,
+                                     report=tmp_path / "r.md", limit=3)
+    assert len(ran) == 3 and len(rows) == 3
+    assert reason.startswith(ge.LIMIT_PREFIX)
+    assert "PARTIAL" in (tmp_path / "r.md").read_text()

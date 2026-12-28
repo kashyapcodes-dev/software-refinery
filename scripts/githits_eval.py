@@ -88,6 +88,7 @@ MODEL = "claude-sonnet-5-5"  # pinned for both arms (AC-3)
 RUN_BUDGET_USD = "2.00"
 RUN_LIMIT_USD = 2.0  # one run reaching this is aborted/flagged; the rest continue (AC-6)
 TOTAL_CEILING_USD = 75  # cumulative spend reaching this stops the whole experiment (AC-6)
+LIMIT_PREFIX = "--limit"  # reason text for a deliberate stop after N runs
 LEDGER_PATH = Path(".refinery/45/replay/runs.jsonl")
 WORKDIR = Path(".refinery/45/replay/work")
 LIMIT_RE = re.compile(r"\b429\b|RATE_LIMITED|rate[ _-]?limit|upgrade (your |to )|paid plan|usage limit", re.I)
@@ -404,13 +405,13 @@ def stop_reason(row, spent, ceiling):
 
 def run_experiment(tasks, cells, *, ledger=LEDGER_PATH, workdir=WORKDIR, report=REPORT_PATH,
                    total_ceiling=TOTAL_CEILING_USD, claude="claude", githits_server=None,
-                   langfuse=None, transport="hosted", version="unknown", date=None, jobs=1):
+                   langfuse=None, transport="hosted", version="unknown", date=None, jobs=1, limit=None):
     """Run the planned cells, resuming from the ledger. Returns (rows, partial_reason).
 
     Finished cells (already in the ledger) are skipped, so a rerun never duplicates. Stops all
     runs on a rate-limit/upgrade response, missing cost or cumulative spend >= ceiling; never
     retries; keeps every row; always rewrites the report (PARTIAL when stopped). With `jobs` > 1
-    cells run in parallel; after a stop, no new cell starts but in-flight ones finish and are kept.
+    cells run in parallel; `limit` caps how many new cells run (report is then PARTIAL); after a stop, no new cell starts but in-flight ones finish and are kept.
     """
     if len(cells) > MAX_RUNS:
         raise PlanError(f"{len(cells)} runs exceeds the cap of {MAX_RUNS}")
@@ -439,9 +440,13 @@ def run_experiment(tasks, cells, *, ledger=LEDGER_PATH, workdir=WORKDIR, report=
             state["reason"] = state["reason"] or stop_reason(row, state["spent"], total_ceiling)
 
     todo = [c for c in cells if (c["task"], c["arm"], c["run"]) not in done]
+    planned_stop = None
+    if limit is not None and len(todo) > limit:
+        todo = todo[:limit]
+        planned_stop = f"{LIMIT_PREFIX} {limit} runs reached; rerun to continue"
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         list(pool.map(work, todo))
-    reason = state["reason"]
+    reason = state["reason"] or planned_stop
     text = build_report(rows, tasks, version=version, model=MODEL, date=date or time.strftime("%Y-%m-%d"),
                         transport=transport, partial_reason=reason)
     Path(report).parent.mkdir(parents=True, exist_ok=True)
@@ -549,6 +554,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dry-run", action="store_true", help="list planned runs; no model or GitHits calls")
     ap.add_argument("--tasks", default=str(DEFAULT_TASKS), help="tasks file (default %(default)s)")
+    ap.add_argument("--limit", type=int, default=None, help="stop after this many new runs (resume later)")
     ap.add_argument("--jobs", type=int, default=1, help="parallel runs (default %(default)s)")
     args = ap.parse_args(argv)
     try:
@@ -571,11 +577,11 @@ def main(argv=None):
         print(f"stopped early: {reason}", file=sys.stderr)
         return 1
     rows, reason = run_experiment(tasks, cells, githits_server=probed["server"], transport=probed["transport"],
-                                jobs=args.jobs)
+                                jobs=args.jobs, limit=args.limit)
     print(f"{len(rows)} runs recorded; report {REPORT_PATH}")
     if reason:
         print(f"stopped early: {reason}", file=sys.stderr)
-        return 1
+        return 0 if reason.startswith(LIMIT_PREFIX) else 1
     return 0
 
 
