@@ -358,7 +358,7 @@ def test_ac3_baseline_no_githits_treatment_only_on_sr_coder(env):
     assert list(treat["agents"]) == ["sr-coder"]
     assert "githits" in treat["agents"]["sr-coder"]["mcpServers"][0]  # array form; CLI rejects an object
     assert "mcpServers" not in base["agents"]["sr-coder"]
-    assert base["agents"]["sr-coder"]["prompt"] == treat["agents"]["sr-coder"]["prompt"]
+    assert treat["agents"]["sr-coder"]["prompt"] == base["agents"]["sr-coder"]["prompt"] + "\n\n" + ge.GITHITS_NUDGE
 
 
 def test_ac5_row_has_all_fields_cli_source(env):

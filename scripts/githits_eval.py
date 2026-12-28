@@ -121,14 +121,22 @@ def ensure_clone(task, cache):
     return dest
 
 
+GITHITS_NUDGE = (  # githits arm only: without it the agent never called GitHits (0 calls in 3 runs)
+    "GitHits MCP tools (mcp__githits__*) are available. Before writing code that uses a third-party "
+    "library, framework or unfamiliar API, or when unsure of the idiomatic way to do something, look up "
+    "real examples and docs with GitHits instead of guessing. Skip it for purely local code.")
+
+
 def coder_overlay(arm, githits_server=None):
     """Per-run agent overlay (`--agents`): sr-coder with the real worker prompt, pinned model.
 
     Only the githits arm carries the MCP server, and only on this agent, so no other agent,
     the global config or the repo's agents are touched (AC-3, AC-10). Both arms use the same
-    agent and prompt; the only difference is `mcpServers`.
+    agent and prompt; the githits arm differs by `mcpServers` and the GITHITS_NUDGE line.
     """
     body = WORKER.read_text().split("---", 2)[-1].strip() if WORKER.exists() else "You are sr-coder."
+    if arm == "githits":
+        body += "\n\n" + GITHITS_NUDGE
     agent = {"description": "sr-coder replay overlay", "prompt": body, "model": MODEL}
     if arm == "githits":
         agent["mcpServers"] = [{"githits": githits_server or HOSTED_GITHITS}]  # CLI schema: array of {name: config}
@@ -533,7 +541,9 @@ def build_report(rows, tasks, *, version, model, date, transport=None, partial_r
         out.append(f"- Transport: {transport}")
     out += ["- Note: tokens = input + output + cache read + cache write; cost shown beside it.",
             "- Deviation from freeze 45: `ENABLE_TOOL_SEARCH=false` in both arms, so GitHits tools are directly "
-            "callable (with tool search on they were deferred and never used).", "",
+            "callable (with tool search on they were deferred and never used).",
+            "- Deviation from freeze 45: the githits arm's agent prompt carries one added line telling it to "
+            "use GitHits for third-party libraries and unfamiliar APIs (without it: 0 calls).", "",
             "## Results", ""] + table
     out += ["", f"Change in median tokens (githits vs baseline): {_fmt(change, '+.1f')}%", "",
             f"## Verdict: {result}", "", f"Rule applied: {rule}", "",
