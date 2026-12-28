@@ -139,6 +139,8 @@ def minimal_env(arm, allow=None, host=None):
     githits arm, so the baseline arm and the AC check never see it."""
     host = os.environ if host is None else host
     out = {k: host[k] for k in (ENV_ALLOW if allow is None else allow) if k in host}
+    if allow is None:  # claude run: MCP tools must be callable, not hidden behind ToolSearch (both arms)
+        out["ENABLE_TOOL_SEARCH"] = "false"
     if arm == "githits" and TOKEN_ENV in host:
         out[TOKEN_ENV] = host[TOKEN_ENV]
     return out
@@ -524,7 +526,9 @@ def build_report(rows, tasks, *, version, model, date, transport=None, partial_r
     out += [f"- GitHits version: {version}", f"- Model: {model}", f"- Date: {date}"]
     if transport:
         out.append(f"- Transport: {transport}")
-    out += ["- Note: tokens = input + output + cache read + cache write; cost shown beside it.", "",
+    out += ["- Note: tokens = input + output + cache read + cache write; cost shown beside it.",
+            "- Deviation from freeze 45: `ENABLE_TOOL_SEARCH=false` in both arms, so GitHits tools are directly "
+            "callable (with tool search on they were deferred and never used).", "",
             "## Results", ""] + table
     out += ["", f"Change in median tokens (githits vs baseline): {_fmt(change, '+.1f')}%", "",
             f"## Verdict: {result}", "", f"Rule applied: {rule}", "",

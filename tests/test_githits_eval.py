@@ -716,3 +716,10 @@ def test_ac6_check_hang_times_out_records_aborted_reason(env):
 
 def test_ac6_default_timeouts_generous():
     assert ge.CLAUDE_TIMEOUT_S == 1800 and ge.CHECK_TIMEOUT_S == 600
+
+
+def test_claude_env_disables_tool_search_for_both_arms_but_not_checks():
+    host = {"PATH": "/bin", "HOME": "/h"}
+    for arm in ("baseline", "githits"):
+        assert ge.minimal_env(arm, host=host)["ENABLE_TOOL_SEARCH"] == "false"
+    assert "ENABLE_TOOL_SEARCH" not in ge.minimal_env("baseline", ge.CHECK_ENV_ALLOW, host=host)
