@@ -130,7 +130,7 @@ def coder_overlay(arm, githits_server=None):
     body = WORKER.read_text().split("---", 2)[-1].strip() if WORKER.exists() else "You are sr-coder."
     agent = {"description": "sr-coder replay overlay", "prompt": body, "model": MODEL}
     if arm == "githits":
-        agent["mcpServers"] = {"githits": githits_server or HOSTED_GITHITS}
+        agent["mcpServers"] = [{"githits": githits_server or HOSTED_GITHITS}]  # CLI schema: array of {name: config}
     return {"sr-coder": agent}
 
 
