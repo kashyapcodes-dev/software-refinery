@@ -356,7 +356,7 @@ def test_ac3_baseline_no_githits_treatment_only_on_sr_coder(env):
     assert base["mcp"] == {"mcpServers": {}} == treat["mcp"]  # global config never has it
     assert "githits" not in json.dumps([base["mcp"], base["agents"]])
     assert list(treat["agents"]) == ["sr-coder"]
-    assert "githits" in treat["agents"]["sr-coder"]["mcpServers"]
+    assert "githits" in treat["agents"]["sr-coder"]["mcpServers"][0]  # array form; CLI rejects an object
     assert "mcpServers" not in base["agents"]["sr-coder"]
     assert base["agents"]["sr-coder"]["prompt"] == treat["agents"]["sr-coder"]["prompt"]
 
