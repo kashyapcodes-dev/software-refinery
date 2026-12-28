@@ -235,7 +235,7 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
     come from Langfuse when it has the session, else the CLI JSON. The worktree is committed
     over (so removal needs no force) and removed.
     """
-    cell = Path(workdir) / f"{task['id']}-{arm}-{run}"
+    cell = Path(workdir).resolve() / f"{task['id']}-{arm}-{run}"  # absolute: git runs with cwd=clone
     cell.mkdir(parents=True, exist_ok=True)
     clone = ensure_clone(task, Path(workdir) / "clones")
     wt = cell / "wt"
