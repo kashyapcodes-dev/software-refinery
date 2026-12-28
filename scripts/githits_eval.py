@@ -10,7 +10,8 @@ by up to one run, $2) and writes docs/experiments/githits.md. Dry-run is the fre
 Reads a tasks file, plans every (task, arm, run) cell and, with --dry-run, prints
 the plan and run count. Dry-run never spawns a process and never writes a file.
 """
-import argparse, json, os, re, statistics, subprocess, sys, time, urllib.error, urllib.request, uuid
+import argparse, json, os, re, statistics, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
@@ -218,12 +219,17 @@ def langfuse_usage(session_id, script=None):
     return {k: tot[k] for k in need}
 
 
+_LEDGER_LOCK = threading.Lock()
+_GIT_LOCK = threading.Lock()  # clone / worktree add / remove touch shared git metadata
+
+
 def append_row(path, row):
-    """Append one run to the JSONL ledger (created with its parent dirs)."""
+    """Append one run to the JSONL ledger (created with its parent dirs); thread-safe."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as f:
-        f.write(json.dumps(row, sort_keys=True) + "\n")
+    with _LEDGER_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
 
 
 def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=None,
@@ -237,9 +243,10 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
     """
     cell = Path(workdir).resolve() / f"{task['id']}-{arm}-{run}"  # absolute: git runs with cwd=clone
     cell.mkdir(parents=True, exist_ok=True)
-    clone = ensure_clone(task, Path(workdir) / "clones")
     wt = cell / "wt"
-    r = _git("worktree", "add", "--detach", str(wt), task["base"], cwd=clone)
+    with _GIT_LOCK:
+        clone = ensure_clone(task, Path(workdir) / "clones")
+        r = _git("worktree", "add", "--detach", str(wt), task["base"], cwd=clone)
     if r.returncode:
         raise RuntimeError(f"worktree at {task['base']} failed: {r.stderr.strip()}")
     mcp, agents = cell / "mcp.json", cell / "agents.json"
@@ -286,7 +293,8 @@ def execute(task, arm, run, *, ledger, workdir, claude="claude", githits_server=
         _git("add", "-A", cwd=wt)
         _git("-c", "user.name=replay", "-c", "user.email=replay@localhost", "commit", "-q",
              "--allow-empty", "-m", "replay run", cwd=wt)
-        _git("worktree", "remove", str(wt), cwd=clone)
+        with _GIT_LOCK:
+            _git("worktree", "remove", str(wt), cwd=clone)
     append_row(ledger, row)
     return row
 
@@ -394,12 +402,13 @@ def stop_reason(row, spent, ceiling):
 
 def run_experiment(tasks, cells, *, ledger=LEDGER_PATH, workdir=WORKDIR, report=REPORT_PATH,
                    total_ceiling=TOTAL_CEILING_USD, claude="claude", githits_server=None,
-                   langfuse=None, transport="hosted", version="unknown", date=None):
+                   langfuse=None, transport="hosted", version="unknown", date=None, jobs=1):
     """Run the planned cells, resuming from the ledger. Returns (rows, partial_reason).
 
     Finished cells (already in the ledger) are skipped, so a rerun never duplicates. Stops all
     runs on a rate-limit/upgrade response, missing cost or cumulative spend >= ceiling; never
-    retries; keeps every row; always rewrites the report (PARTIAL when stopped).
+    retries; keeps every row; always rewrites the report (PARTIAL when stopped). With `jobs` > 1
+    cells run in parallel; after a stop, no new cell starts but in-flight ones finish and are kept.
     """
     if len(cells) > MAX_RUNS:
         raise PlanError(f"{len(cells)} runs exceeds the cap of {MAX_RUNS}")
@@ -409,20 +418,28 @@ def run_experiment(tasks, cells, *, ledger=LEDGER_PATH, workdir=WORKDIR, report=
     done = {(r["task"], r["arm"], r["run"]) for r in rows}
     reason = (f"cumulative spend ${spent:.2f} reached the ${total_ceiling:g} ceiling"
               if spent >= total_ceiling else None)
-    for c in cells if not reason else ():
-        if (c["task"], c["arm"], c["run"]) in done:
-            continue
+    lock = threading.Lock()
+    state = {"spent": spent, "reason": reason}
+
+    def work(c):
+        if state["reason"]:
+            return
         try:
             row = execute(by_id[c["task"]], c["arm"], c["run"], ledger=ledger, workdir=workdir, claude=claude,
                           githits_server=githits_server, langfuse=langfuse, transport=transport)
         except RuntimeError as e:
-            reason = f"harness error: {e}"
-            break
-        rows.append(row)
-        spent += row.get("cost_usd") or 0
-        reason = stop_reason(row, spent, total_ceiling)
-        if reason:
-            break
+            with lock:
+                state["reason"] = state["reason"] or f"harness error: {e}"
+            return
+        with lock:
+            rows.append(row)
+            state["spent"] += row.get("cost_usd") or 0
+            state["reason"] = state["reason"] or stop_reason(row, state["spent"], total_ceiling)
+
+    todo = [c for c in cells if (c["task"], c["arm"], c["run"]) not in done]
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        list(pool.map(work, todo))
+    reason = state["reason"]
     text = build_report(rows, tasks, version=version, model=MODEL, date=date or time.strftime("%Y-%m-%d"),
                         transport=transport, partial_reason=reason)
     Path(report).parent.mkdir(parents=True, exist_ok=True)
@@ -528,6 +545,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dry-run", action="store_true", help="list planned runs; no model or GitHits calls")
     ap.add_argument("--tasks", default=str(DEFAULT_TASKS), help="tasks file (default %(default)s)")
+    ap.add_argument("--jobs", type=int, default=1, help="parallel runs (default %(default)s)")
     args = ap.parse_args(argv)
     try:
         tasks = load_tasks(args.tasks)
@@ -548,7 +566,8 @@ def main(argv=None):
                                             date=time.strftime("%Y-%m-%d"), partial_reason=reason))
         print(f"stopped early: {reason}", file=sys.stderr)
         return 1
-    rows, reason = run_experiment(tasks, cells, githits_server=probed["server"], transport=probed["transport"])
+    rows, reason = run_experiment(tasks, cells, githits_server=probed["server"], transport=probed["transport"],
+                                jobs=args.jobs)
     print(f"{len(rows)} runs recorded; report {REPORT_PATH}")
     if reason:
         print(f"stopped early: {reason}", file=sys.stderr)
