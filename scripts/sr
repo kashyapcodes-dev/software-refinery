@@ -4,6 +4,7 @@
     sr worktree create <id> [start]        print the path of <id>'s worktree
     sr worktree remove <id>                delete it and its branch, if on the target
                                            (main: also checked against a fetched origin/main)
+    sr worktree cleanup <key>              remove every worktree/branch of milestone <key>
     sr task show  <id>                     print the task, its notes and covered ACs
     sr task state <id> <state>             set todo|doing|review|changes|blocked|done
     sr task note  <id> <worker> <text>     add a note
@@ -42,6 +43,8 @@ merged PR holds, per worktree with uncommitted files, and per detached worktree 
 commits on no branch or remote; work over a day old is marked STALE. With `--publish`
 it pushes what it may and opens draft PRs; a PR closed unmerged is not recreated
 unless the branch has newer commits. It reports and goes on when one branch fails.
+`cleanup` runs `remove` (never forced) on each `<key>-T<n>`, `<key>-B<n>`, `<key>-spec`
+and finally `<key>` itself, printing `removed <id>` or why it was kept (exit 1 if any was).
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
 Exit status: 0 ok, 1 refused or git error (reason on stderr), 2 usage.
 """
@@ -191,6 +194,42 @@ def remove(name):
         git(main, "worktree", "remove", str(path))
     if sha:
         git(main, "update-ref", "-d", ref, sha)  # fails if the branch moved meanwhile
+
+
+def milestone_ids(key):
+    """Ids of milestone `key`'s worktrees and sr/* branches, in removal order.
+
+    Exact matches only, so key 5 never takes 53's; tasks first, then bugs, spec and
+    `key` last, because tasks are judged "landed" against sr/<key>.
+    """
+    refs = [b for _, b in worktrees() if b]
+    refs += git(".", "for-each-ref", "--format=%(refname)", "refs/heads/sr/").split()
+    pattern = re.compile(rf"refs/heads/sr/{re.escape(key)}-(?:([TB])(\d+)|(spec))|"
+                         rf"refs/heads/sr/({re.escape(key)})")
+    found = {}
+    for ref in refs:
+        m = pattern.fullmatch(ref)
+        if m:
+            kind, n, spec, own = m.groups()
+            rank = ("T", "B").index(kind) if kind else 2 if spec else 3
+            found[ref.removeprefix("refs/heads/sr/")] = (rank, int(n or 0))
+    return sorted(found, key=found.get)
+
+
+def cleanup(key):
+    """Remove each of milestone `key`'s worktrees and branches that `remove` allows.
+
+    Prints `removed <id>` or the reason it was kept; returns False if any was kept.
+    """
+    ok = True
+    for id in milestone_ids(key):
+        try:
+            remove(id)
+            print(f"removed {id}")
+        except Refused as e:
+            ok = False
+            print(e)
+    return ok
 
 
 STATES = ("todo", "doing", "review", "changes", "blocked", "done")
@@ -1179,7 +1218,7 @@ def main():
     command.add_argument("branch", nargs="?")
     groups.add_parser("sweep").add_argument("--publish", action="store_true")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
-    for action in ("create", "remove"):
+    for action in ("create", "remove", "cleanup"):
         command = actions.add_parser(action)
         command.add_argument("id", type=worktree_id)
         if action == "create":
@@ -1209,6 +1248,9 @@ def main():
             sweep(args.publish)
         elif args.action == "create":
             print(create(args.id, args.start))
+        elif args.action == "cleanup":
+            if not cleanup(args.id):
+                sys.exit(1)
         else:
             remove(args.id)
     except Refused as e:
