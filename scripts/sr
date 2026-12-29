@@ -2,7 +2,8 @@
 """Refinery helpers, run from anywhere inside the target repo.
 
     sr worktree create <id> [start]        print the path of <id>'s worktree
-    sr worktree remove <id>                delete it and its branch, if landed
+    sr worktree remove <id>                delete it and its branch, if on the target
+                                           (main: also checked against a fetched origin/main)
     sr worktree cleanup <key>              remove every worktree/branch of milestone <key>
     sr task show  <id>                     print the task, its notes and covered ACs
     sr task state <id> <state>             set todo|doing|review|changes|blocked|done
@@ -172,12 +173,23 @@ def remove(name):
             keep(f"{path} is not on branch sr/{name}")
     if sha:
         target = target_ref(name)
+        base, upstream = short(target), None
         try:
             landed = merged(main, sha, target)
+            if not landed and target == MAIN:  # local main may lag the PR merge
+                try:
+                    base, upstream = "origin/main", fetched_main()
+                except Refused as e:
+                    print(f"sr: origin/main unavailable ({e}); compared against local main",
+                          file=sys.stderr)
+                else:
+                    landed = merged(main, sha, upstream)
         except Refused as e:
-            keep(f"cannot merge cleanly into {short(target)}\n{e}")
+            keep(f"cannot merge cleanly into {base}\n{e}")
         if not landed:
-            keep(f"it has work that is not on {short(target)}")
+            ahead = git(main, "log", "--oneline", f"{upstream or target}..{sha}").splitlines()
+            more = f"\n  +{len(ahead) - 5} more" if len(ahead) > 5 else ""
+            keep(f"it has work that is not on {base}:\n  " + "\n  ".join(ahead[:5]) + more)
     if tree:
         git(main, "worktree", "remove", str(path))
     if sha:
@@ -1114,6 +1126,13 @@ def sweep_worktree(entry):
     return lines
 
 
+def fetched_main():
+    """origin's main sha: one fetch, read from FETCH_HEAD, writes no ref; Refused with the reason."""
+    git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
+        "--refmap=", "origin", MAIN)  # empty refmap: no opportunistic refs/remotes update
+    return git(".", "rev-parse", "FETCH_HEAD")
+
+
 def sweep(act):
     """Print what is not yet published; with `act`, publish what safely can be.
 
@@ -1130,9 +1149,7 @@ def sweep(act):
     base = MAIN
     if origin:
         try:
-            git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
-                "origin", MAIN)
-            base = git(".", "rev-parse", "FETCH_HEAD")
+            base = fetched_main()
         except Refused as e:
             act = False
             print(f"cannot fetch origin's main, nothing published: {e}")

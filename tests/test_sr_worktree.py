@@ -156,6 +156,100 @@ class TestWorktree:
         self.git("switch", "-q", "--detach", cwd=self.wt)
         self.expect_kept()
 
+    # --- remove compares against origin's main (#54) ---
+
+    def add_origin(self, url=None):
+        """A bare origin holding main; `url` overrides where the remote points."""
+        origin = self.main.parent / "origin.git"
+        self.git("init", "-q", "--bare", "-b", "main", str(origin), cwd=self.main.parent)
+        self.git("remote", "add", "origin", url or str(origin))
+        self.git("push", "-q", str(origin), "main")
+        return origin
+
+    def state(self):
+        """Everything AC-5 says remove must not change."""
+        return (self.git("rev-parse", "main"), self.git("status", "--porcelain"),
+                self.git("for-each-ref", "refs/remotes"))
+
+    def remove_and_check_main(self):
+        before = self.state()
+        r = self.sr("remove", "7")
+        assert self.state() == before
+        return r
+
+    def test_ac1_removes_work_that_origin_main_has(self):
+        origin = self.add_origin()
+        self.create()
+        self.commit(self.wt, "b.txt", "b\n")
+        self.git("push", "-q", str(origin), "sr/7:main")  # merged elsewhere; local main stale
+        r = self.remove_and_check_main()
+        assert r.returncode == 0, r.stderr
+        assert not self.wt.exists() and self.branches() == ["main"]
+
+    def test_ac2_keeps_unmerged_and_names_commits(self):
+        self.add_origin()
+        self.create()
+        self.commit(self.wt, "b.txt", "b\n")
+        r = self.remove_and_check_main()
+        assert r.returncode == 1 and "kept" in r.stderr
+        assert "origin/main" in r.stderr and " b.txt" in r.stderr
+        assert (self.wt / "b.txt").exists() and "sr/7" in self.branches()
+
+    def test_ac2_lists_at_most_five_commits(self):
+        self.add_origin()
+        self.create()
+        for i in range(7):
+            self.commit(self.wt, f"f{i}.txt", "x\n")
+        r = self.remove_and_check_main()
+        assert r.returncode == 1
+        assert r.stderr.count(".txt") == 5 and "+2 more" in r.stderr
+
+    def test_ac3_no_origin_notices_and_keeps_unmerged(self):
+        self.create()
+        self.commit(self.wt, "b.txt", "b\n")
+        r = self.remove_and_check_main()
+        assert r.returncode == 1 and "origin/main unavailable" in r.stderr
+        assert "compared against local main" in r.stderr and "kept" in r.stderr
+
+    def test_ac3_bad_origin_notices_and_keeps_unmerged(self):
+        self.add_origin(url=str(self.main.parent / "missing.git"))
+        self.create()
+        self.commit(self.wt, "b.txt", "b\n")
+        r = self.remove_and_check_main()
+        assert r.returncode == 1 and "origin/main unavailable" in r.stderr
+        assert (self.wt / "b.txt").exists()
+
+    def test_ac3_bad_origin_still_removes_locally_merged(self):
+        self.add_origin(url=str(self.main.parent / "missing.git"))
+        self.create()
+        self.commit(self.wt, "b.txt", "b\n")
+        self.squash()
+        r = self.remove_and_check_main()
+        assert r.returncode == 0, r.stderr
+        assert self.branches() == ["main"]  # merged locally: no fetch, no notice
+
+    def test_ac4_dirty_kept_even_if_origin_has_it(self):
+        origin = self.add_origin()
+        self.create()
+        self.git("push", "-q", str(origin), "sr/7:main")
+        (self.wt / "new.txt").write_text("n")
+        r = self.remove_and_check_main()
+        assert r.returncode == 1 and "uncommitted" in r.stderr
+        (self.wt / "new.txt").unlink()
+        (self.wt / ".refinery").mkdir()
+        r = self.remove_and_check_main()
+        assert r.returncode == 1 and ".refinery" in r.stderr
+
+    def test_milestone_task_does_not_fetch(self):
+        self.add_origin(url=str(self.main.parent / "missing.git"))
+        self.git("branch", "sr/9", "main")
+        r = self.sr("create", "9-T1")
+        assert r.returncode == 0, r.stderr
+        wt = Path(f"{self.main}-wt") / "9-T1"
+        self.commit(wt, "b.txt", "b\n")
+        r = self.sr("remove", "9-T1")
+        assert r.returncode == 1 and "sr/9" in r.stderr
+        assert "origin/main" not in r.stderr and "unavailable" not in r.stderr
 
 class TestCleanup:
     """`sr worktree cleanup <key>`: AC-3, AC-4, AC-6 of #53."""
