@@ -5,6 +5,7 @@
     sr worktree remove <id>                delete it and its branch, if on the target
                                            (main: also checked against a fetched origin/main)
     sr worktree cleanup <key>              remove every worktree/branch of milestone <key>
+    sr sync                                fast-forward local main to origin/main, or refuse
     sr task show  <id>                     print the task, its notes and covered ACs
     sr task state <id> <state>             set todo|doing|review|changes|blocked|done
     sr task note  <id> <worker> <text>     add a note
@@ -43,6 +44,9 @@ merged PR holds, per worktree with uncommitted files, and per detached worktree 
 commits on no branch or remote; work over a day old is marked STALE. With `--publish`
 it pushes what it may and opens draft PRs; a PR closed unmerged is not recreated
 unless the branch has newer commits. It reports and goes on when one branch fails.
+`sync` fetches origin's main and fast-forwards local main to it, never forcing, resetting
+or rebasing; it refuses on a failed fetch, a dirty main checkout (tracked files) or a main
+that is ahead of or diverged from origin's. It prints `main=<sha>`.
 `cleanup` runs `remove` (never forced) on each `<key>-T<n>`, `<key>-B<n>`, `<key>-spec`
 and finally `<key>` itself, printing `removed <id>` or why it was kept (exit 1 if any was).
 Worktree <id> lives at `<main checkout>-wt/<id>` on branch `sr/<id>`.
@@ -148,6 +152,36 @@ def create(name, start=None):
                   f"{start or target_ref(name)}^{{commit}}")
         git(main, "worktree", "add", "-b", f"sr/{name}", str(path), sha)
     return path
+
+
+def sync():
+    """Fast-forward local main to origin's main; Refused if that is not possible."""
+    (main, branch), *_ = worktrees()
+    try:
+        git(main, "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
+            "origin", "main")
+    except Refused as e:
+        raise Refused(f"fetch failed: {e}")
+    sha = git(main, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+    local = git(main, "rev-parse", "--verify", f"{MAIN}^{{commit}}")
+    if local == sha:
+        print(f"main={sha}")
+        return
+    dirty = git(main, "status", "--porcelain", "--untracked-files=no")
+    if dirty:
+        files = ", ".join(line[3:] for line in dirty.splitlines())
+        raise Refused(f"main checkout has uncommitted changes: {files}")
+    ahead, behind = git(main, "rev-list", "--left-right", "--count",
+                        f"{local}...{sha}").split()
+    if ahead != "0":
+        raise Refused(f"main is not a fast-forward of origin/main: "
+                      f"{ahead} ahead, {behind} behind")
+    if branch == MAIN:
+        git(main, "merge", "-q", "--ff-only", sha)
+    else:
+        git(main, "fetch", "-q", "--no-tags", "origin", "main:main")
+    print(f"main={sha}")
+    print(f"main was behind by {behind}")
 
 
 def remove(name):
@@ -1216,6 +1250,7 @@ def main():
     command = groups.add_parser("push")
     command.add_argument("src")
     command.add_argument("branch", nargs="?")
+    groups.add_parser("sync")
     groups.add_parser("sweep").add_argument("--publish", action="store_true")
     actions = groups.add_parser("worktree").add_subparsers(dest="action", required=True)
     for action in ("create", "remove", "cleanup"):
@@ -1246,6 +1281,8 @@ def main():
             print("published {} as {}".format(*publish(args.src, args.branch)))
         elif args.group == "sweep":
             sweep(args.publish)
+        elif args.group == "sync":
+            sync()
         elif args.action == "create":
             print(create(args.id, args.start))
         elif args.action == "cleanup":
