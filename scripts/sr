@@ -1075,6 +1075,12 @@ def sweep_worktree(entry):
     return lines
 
 
+def fetched_main():
+    """origin's main sha: one fetch, read from FETCH_HEAD, writes no ref; Refused with the reason."""
+    git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules", "origin", MAIN)
+    return git(".", "rev-parse", "FETCH_HEAD")
+
+
 def sweep(act):
     """Print what is not yet published; with `act`, publish what safely can be.
 
@@ -1091,9 +1097,7 @@ def sweep(act):
     base = MAIN
     if origin:
         try:
-            git(".", "fetch", "-q", "--no-tags", "--no-prune", "--no-recurse-submodules",
-                "origin", MAIN)
-            base = git(".", "rev-parse", "FETCH_HEAD")
+            base = fetched_main()
         except Refused as e:
             act = False
             print(f"cannot fetch origin's main, nothing published: {e}")
