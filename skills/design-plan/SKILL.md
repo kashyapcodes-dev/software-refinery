@@ -1,7 +1,7 @@
 ---
 name: design-plan
 description: sr-architect skill. From an approved spec, writes a design and commit-sized tasks, blocks for approval (Gate 2), then records the tasks under the spec (Tasks comment on the spec issue, or the local spec file).
-version: 0.6.0
+version: 0.7.0
 metadata:
   hermes:
     tags: [sdlc, architecture, planning]
@@ -13,9 +13,17 @@ Write only in this spec's `.refinery/<key>/` folder; anything tracked in the rep
 worktree (see `tracker`).
 
 1. Read the spec and the repo's CLAUDE.md/ADRs. If the spec isn't approved, block and stop.
-2. Is this a re-run? `APPROVED` → go to step 5. `CHANGES:` → revise the final design in
-   `.refinery/<key>/design.md` (no new drafts unless Human asks), then go to step 4.
-3. **Design it twice.** Get two drafts, A and B, from the same spec, each under its own constraint.
+2. Is this a re-run? `APPROVED` → go to step 6 (skip step 3). `CHANGES:` → revise the final design in
+   `.refinery/<key>/design.md` (no new drafts unless Human asks), then go to step 5.
+3. **Sync local main.** Before any draft, run
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> sync` (fetches `origin`, then a
+   fast-forward-only merge of local `main` in the main checkout). Non-zero exit → block
+   "Awaiting Human: " plus its stderr (divergence, dirty files named; an unreachable origin reads
+   "Awaiting Human: fetch failed"). Write no design or tasks and design nothing from a stale local
+   `main`. If `sr/<key>` is missing, create it with `sr worktree create <key> <start>`; start = the
+   stated stack base, else the `main=SHA` that sync printed. An existing `sr/<key>` is never moved
+   or reset. Never run `--force`, `reset` or `rebase` in this step.
+4. **Design it twice.** Get two drafts, A and B, from the same spec, each under its own constraint.
    - **Constraints.** Default: A = smallest interface (fewest public entry points and
      parameters; complexity pushed down into the module), B = most general-purpose (the general
      case the spec implies, not only the literal ACs). Pick a better-fitting pair if you see one
@@ -37,7 +45,7 @@ worktree (see `tracker`).
      Each new decision becomes an ADR *task* in the plan. Paste the whole file verbatim into
      that task's block (`context:`), inside a `~~~~` fence so its headings don't split the task
      list. No ADR task → paste it into the plan summary note instead (local: the spec log).
-4. **Draft tasks** as task blocks (see `tracker`): github → the single Tasks comment on the spec issue (`<!-- sr:tasks -->`);
+5. **Draft tasks** as task blocks (see `tracker`): github → the single Tasks comment on the spec issue (`<!-- sr:tasks -->`);
    local → under `## Tasks` in `.refinery/<key>/spec.md`. Rules:
    - **One task = one squash commit** on the milestone branch `sr/<key>`, with a conventional commit message that
      follows the repo's convention.
@@ -55,5 +63,5 @@ worktree (see `tracker`).
    and re-run; if you can't, block with its output as the reason, never "approve plan". Never suggest Human waive a failing check.
    It passes → ADR repo: make sure the pasted copy matches the file. Note a summary (task count,
    critical path, first parallel wave), then block "Awaiting Human: approve plan". Stop.
-5. After APPROVED: set each block's `state: todo` in the Tasks comment (github) or the spec
+6. After APPROVED: set each block's `state: todo` in the Tasks comment (github) or the spec
    file (local). Do **not** create issues. End `DONE`.
