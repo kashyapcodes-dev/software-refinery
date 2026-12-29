@@ -29,6 +29,7 @@ outside the refinery loop and including skill edits:
 ```
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree create <id> [start]        # sr worktree create: prints the path
 python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove <id>                # sr worktree remove, once merged
+python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree cleanup <key>              # sr worktree cleanup: removes a merged milestone's worktrees, keeps unmerged/dirty ones
 ```
 It gives `<REPO>-wt/<id>` on branch `sr/<id>`. A new branch starts at `start`; by default
 a task id (`<key>-T<n>`/`<key>-B<n>`) starts from `sr/<key>` (made from `main` if missing; `main`

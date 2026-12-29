@@ -100,8 +100,12 @@ that result. Run `git -C <REPO> fetch origin`, then
    Done only when `git rev-parse main origin/main` match and the PR state is MERGED; else block with the
    cause. Github tracker: close the spec issue with `gh issue close <n> --comment "Closed in <milestone>
    (<main sha>), merged via PR #<pr>."`, verify with `gh issue view <n> --json state`. Then
-   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove close-<milestone>`, then the same
-   for `<key>`; if it refuses, report why. Remote writes release
+   Cleanup (nothing runs unless MERGED): `git fetch origin` and `git merge --ff-only origin/main` in
+   `<REPO>` must succeed first; on failure (diverged or dirty) remove nothing, block "Awaiting Human: main not
+   fast-forwardable: <reason>" and the milestone is not cleaned. On success run
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree remove close-<milestone>`, then
+   `python3 /Users/<you>/.software-refinery/scripts/sr -C <REPO> worktree cleanup <key>` (never forced), and append
+   "Worktrees kept: <id and sr reason each, or none>" to `.refinery/<key>/release.md`. Remote writes release
    may do: `sr push` of `sr/<key>`, its release and stack branches and `sr/close-exp-<id>` (Experiment PRs);
    deleting the last three; the PRs (create, ready, edit, base, close, merge); the tag;
    spec-issue comments/table/close. End `DONE`.
@@ -226,7 +230,10 @@ continue from the lowest unmerged; a code change request then blocks.
 No tag, issue close or worktree removal until every stack PR is MERGED. Then: `main` == `origin/main` and
 `git diff --quiet origin/main <approved top head>` (else block); tag, close the issue (name every PR);
 `git push origin --delete <branch>` for each stack branch and `sr/close-<milestone>` (already gone is fine);
-`sr worktree remove` as in step 5, and `git -C <REPO> worktree remove <REPO>-wt/stack-<milestone>`.
+cleanup as in step 5 (`main` fast-forwarded first, else remove nothing and block "Awaiting Human: main not
+fast-forwardable: <reason>", milestone not cleaned): `sr worktree remove close-<milestone>`, `sr worktree cleanup <key>`,
+"Worktrees kept" (id and sr reason, or none) in `.refinery/<key>/release.md`, and
+`git -C <REPO> worktree remove <REPO>-wt/stack-<milestone>`.
 
 ## Experiment PRs
 For worktree `close-exp-<id>` (`tracker`, "Experiments"): no sync, QA, devlog, tag or issue close.
